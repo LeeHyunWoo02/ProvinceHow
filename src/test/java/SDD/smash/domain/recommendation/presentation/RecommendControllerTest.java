@@ -5,6 +5,9 @@ import SDD.smash.domain.recommendation.application.dto.NonCapitalRankSummary;
 import SDD.smash.domain.recommendation.application.dto.RegionJobStatisticsSummary;
 import SDD.smash.domain.recommendation.application.dto.RegionRecommendation;
 import SDD.smash.domain.recommendation.application.port.out.RegionPickProvider;
+import SDD.smash.domain.recommendation.application.UsageRecordService;
+import SDD.smash.global.exception.DomainException;
+import SDD.smash.global.exception.ErrorCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +21,7 @@ import java.util.List;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -36,7 +40,41 @@ class RecommendControllerTest {
     @MockitoBean
     RegionPickProvider regionPickProvider;
 
+    @MockitoBean
+    UsageRecordService usageRecordService;
+
     private static final String BASE = "/api/recommend?supportChoice=0&dwellingType=MONTHLY&price=50&infraChoice=0";
+
+    @Test
+    @DisplayName("추천이 성공하면 사용 기록을 1건 남긴다")
+    void recordsRecommendRunOnSuccess() throws Exception {
+        given(recommendRegionService.recommend(any())).willReturn(List.of());
+
+        mockMvc.perform(get(BASE))
+                .andExpect(status().isOk());
+        then(usageRecordService).should().recordRecommendRun();
+    }
+
+    @Test
+    @DisplayName("필수 파라미터가 빠져 실패한 추천 요청은 세지 않는다")
+    void doesNotRecordWhenRequiredParamMissing() throws Exception {
+        mockMvc.perform(get("/api/recommend?supportChoice=0&dwellingType=MONTHLY&infraChoice=0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BIND_FAILED"));
+        then(usageRecordService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("유스케이스가 예외로 실패한 추천 요청은 세지 않는다")
+    void doesNotRecordWhenRecommendFails() throws Exception {
+        given(recommendRegionService.recommend(any()))
+                .willThrow(new DomainException(ErrorCode.JOB_CODE_NOT_FOUND, "유효하지 않은 직종 코드입니다."));
+
+        mockMvc.perform(get(BASE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("JOB_CODE_NOT_FOUND"));
+        then(usageRecordService).shouldHaveNoInteractions();
+    }
 
     @Test
     @DisplayName("추천 목록 각 item 에 상세와 동일한 jobStatistics 요약이 실린다")

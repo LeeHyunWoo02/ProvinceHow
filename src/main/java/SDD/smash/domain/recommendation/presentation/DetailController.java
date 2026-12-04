@@ -4,6 +4,7 @@ import SDD.smash.global.domain.model.SigunguCode;
 import SDD.smash.domain.job.domain.model.JobCode;
 import SDD.smash.domain.recommendation.application.dto.RegionDetailInfo;
 import SDD.smash.domain.recommendation.application.RegionDetailService;
+import SDD.smash.domain.recommendation.application.UsageRecordService;
 import SDD.smash.domain.recommendation.application.port.out.RegionSummaryProvider;
 import SDD.smash.domain.recommendation.presentation.dto.DetailResponse;
 import jakarta.validation.constraints.NotNull;
@@ -30,6 +31,7 @@ public class DetailController {
 
     private final RegionDetailService regionDetailService;
     private final RegionSummaryProvider regionSummaryProvider;
+    private final UsageRecordService usageRecordService;
 
     @GetMapping("/detail")
     public ResponseEntity<DetailResponse> recommend(
@@ -38,13 +40,17 @@ public class DetailController {
             @RequestParam(name = "aiUse", defaultValue = "false") boolean aiUse
     ) {
         JobCode jobCode = (midJobCode == null) ? null : JobCode.of(midJobCode);
-        RegionDetailInfo detail = regionDetailService.details(SigunguCode.of(sigunguCode), jobCode);
+        SigunguCode code = SigunguCode.of(sigunguCode);
+        RegionDetailInfo detail = regionDetailService.details(code, jobCode);
 
         // aiUse=false 면 AI 를 호출하지 않는다(As-Is 분기 유지).
         // AI 호출이 실패하면 포트가 null 을 돌려주므로 aiSummary 만 빈다.
         String aiSummary = aiUse ? regionSummaryProvider.summarize(detail) : null;
 
         DetailResponse response = AiConverter.toResponseDTO(detail, aiSummary);
+
+        // 성공한 요청만 센다. 여기까지 왔으면 시군구 코드는 존재가 검증된 값이다.
+        usageRecordService.recordDetailView(code);
         return ResponseEntity.ok(response);
     }
 }

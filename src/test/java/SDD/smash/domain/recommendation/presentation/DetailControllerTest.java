@@ -9,6 +9,10 @@ import SDD.smash.domain.recommendation.application.dto.RegionJobProfileItem;
 import SDD.smash.domain.recommendation.application.dto.NonCapitalRankSummary;
 import SDD.smash.domain.recommendation.application.dto.RegionJobStatisticsSummary;
 import SDD.smash.domain.recommendation.application.port.out.RegionSummaryProvider;
+import SDD.smash.domain.recommendation.application.UsageRecordService;
+import SDD.smash.global.domain.model.SigunguCode;
+import SDD.smash.global.exception.DomainException;
+import SDD.smash.global.exception.ErrorCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +26,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -44,6 +49,45 @@ class DetailControllerTest {
 
     @MockitoBean
     RegionSummaryProvider regionSummaryProvider;
+
+    @MockitoBean
+    UsageRecordService usageRecordService;
+
+    @Test
+    @DisplayName("상세 조회가 성공하면 그 시군구로 사용 기록을 1건 남긴다")
+    void recordsDetailViewOnSuccess() throws Exception {
+        // given
+        given(regionDetailService.details(any(), any()))
+                .willReturn(RegionDetailInfo.builder().sigunguCode("11680").build());
+
+        // when & then
+        mockMvc.perform(get("/api/detail").param("sigunguCode", "11680"))
+                .andExpect(status().isOk());
+        then(usageRecordService).should().recordDetailView(SigunguCode.of("11680"));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 시군구 코드로 실패한 요청은 세지 않는다")
+    void doesNotRecordWhenSigunguNotFound() throws Exception {
+        // given
+        given(regionDetailService.details(any(), any()))
+                .willThrow(new DomainException(ErrorCode.ADDRESS_CODE_NOT_FOUND, "유효하지 않은 시군구 코드"));
+
+        // when & then
+        mockMvc.perform(get("/api/detail").param("sigunguCode", "99999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ADDRESS_CODE_NOT_FOUND"));
+        then(usageRecordService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("형식이 틀린 시군구 코드로 실패한 요청은 세지 않는다")
+    void doesNotRecordWhenSigunguCodeMalformed() throws Exception {
+        mockMvc.perform(get("/api/detail").param("sigunguCode", "abc"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ADDRESS_CODE_NOT_FOUND"));
+        then(usageRecordService).shouldHaveNoInteractions();
+    }
 
     @Test
     @DisplayName("상세 응답에 채용공고 카드 목록(jobVacancies)이 실린다")

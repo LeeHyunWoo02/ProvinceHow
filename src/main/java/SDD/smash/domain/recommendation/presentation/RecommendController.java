@@ -7,6 +7,7 @@ import SDD.smash.domain.recommendation.application.dto.RecommendCommand;
 import SDD.smash.domain.recommendation.application.dto.RegionPick;
 import SDD.smash.domain.recommendation.application.dto.RegionRecommendation;
 import SDD.smash.domain.recommendation.application.RecommendRegionService;
+import SDD.smash.domain.recommendation.application.UsageRecordService;
 import SDD.smash.domain.recommendation.application.port.out.RegionPickProvider;
 import SDD.smash.domain.recommendation.presentation.dto.RecommendAggregateResponse;
 import jakarta.validation.constraints.Max;
@@ -41,6 +42,7 @@ public class RecommendController {
 
     private final RecommendRegionService recommendRegionService;
     private final RegionPickProvider regionPickProvider;
+    private final UsageRecordService usageRecordService;
 
     @GetMapping("/recommend")
     public ResponseEntity<RecommendAggregateResponse> recommend(
@@ -64,6 +66,9 @@ public class RecommendController {
         List<RegionPick> picks = aiUse ? regionPickProvider.pick(list) : null;
 
         RecommendAggregateResponse response = AiConverter.toResponseList(list, picks);
+
+        // 성공한 요청만 센다.
+        usageRecordService.recordRecommendRun();
         return ResponseEntity.ok(response);
     }
 }
