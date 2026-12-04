@@ -20,7 +20,8 @@ import java.util.HashMap;
                 "SDD.smash.domain.address.infrastructure.persistence",
                 "SDD.smash.domain.dwelling.infrastructure.persistence",
                 "SDD.smash.domain.job.infrastructure.persistence",
-                "SDD.smash.domain.infra.infrastructure.persistence"
+                "SDD.smash.domain.infra.infrastructure.persistence",
+                "SDD.smash.domain.recommendation.infrastructure.persistence"
         },
         entityManagerFactoryRef = "dataEntityManager",
         transactionManagerRef = "dataTransactionManager"
