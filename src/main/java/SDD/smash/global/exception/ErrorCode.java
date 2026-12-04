@@ -30,6 +30,14 @@ public enum ErrorCode {
     NOT_FOUND_YEARMONTH,
     //end
 
+    // subscription
+    EMAIL_NOT_VALID,
+    SUBSCRIPTION_LINK_INVALID,
+    SUBSCRIPTION_MAIL_SEND_FAILED,
+    SUBSCRIPTION_MAIL_UNAVAILABLE,
+    SUBSCRIPTION_RATE_LIMITED,
+    //end
+
     // common domain
     SCORE_OUT_OF_RANGE,
     //end
