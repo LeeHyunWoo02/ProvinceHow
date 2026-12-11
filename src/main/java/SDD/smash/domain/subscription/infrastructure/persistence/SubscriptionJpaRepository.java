@@ -22,6 +22,9 @@ public interface SubscriptionJpaRepository extends JpaRepository<SubscriptionJpa
 
     List<SubscriptionJpaEntity> findAllBySigunguCodeAndStatus(String sigunguCode, SubscriptionStatus status);
 
+    /** 같은 이메일의 구독이 이어서 나오도록 이메일 순으로 돌려준다. */
+    List<SubscriptionJpaEntity> findAllByStatusOrderByEmailAscIdAsc(SubscriptionStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT s FROM SubscriptionJpaEntity s

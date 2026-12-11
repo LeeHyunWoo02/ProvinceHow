@@ -72,6 +72,20 @@ class SmtpMailClientTest {
     }
 
     @Test
+    @DisplayName("수신 거부 주소가 없는 메일은 수신 거부 헤더 없이 보낸다")
+    void omitsUnsubscribeHeadersWhenUrlMissing() throws Exception {
+        SmtpMailClient client = configuredClient();
+
+        client.send(new OutgoingMail("new_policy", EmailAddress.of("gildong@example.com"),
+                "[지방어때] 제목", "본문입니다", null));
+
+        ArgumentCaptor<MimeMessage> captor = ArgumentCaptor.forClass(MimeMessage.class);
+        then(javaMailSender).should().send(captor.capture());
+        assertThat(captor.getValue().getHeader("List-Unsubscribe")).isNull();
+        assertThat(captor.getValue().getHeader("List-Unsubscribe-Post")).isNull();
+    }
+
+    @Test
     @DisplayName("발송이 실패하면 재시도 없이 실패를 세고 SUBSCRIPTION_MAIL_SEND_FAILED 를 던진다")
     void translatesSendFailureWithoutRetry() {
         SmtpMailClient client = configuredClient();

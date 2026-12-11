@@ -6,6 +6,7 @@ import SDD.smash.domain.subscription.application.dto.LinkState;
 import SDD.smash.domain.subscription.application.dto.SubscriptionLinkView;
 import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
 import SDD.smash.domain.subscription.domain.model.EmailAddress;
+import SDD.smash.domain.subscription.domain.model.NewPolicyMail;
 import SDD.smash.domain.subscription.domain.model.Subscription;
 import SDD.smash.domain.subscription.domain.model.SubscriptionStatus;
 import SDD.smash.domain.subscription.domain.port.SubscriptionMailSender;
@@ -361,12 +362,22 @@ class SubscriptionServiceTest {
         }
 
         @Override
+        public boolean isAvailable() {
+            return available;
+        }
+
+        @Override
         public void sendConfirmation(ConfirmationMail mail) {
             if (failNext) {
                 failNext = false;
                 throw new DomainException(ErrorCode.SUBSCRIPTION_MAIL_SEND_FAILED, "failed");
             }
             sent.add(mail);
+        }
+
+        @Override
+        public void sendNewPolicies(NewPolicyMail mail) {
+            throw new UnsupportedOperationException("구독 신청 테스트는 알림 메일을 보내지 않는다");
         }
     }
 

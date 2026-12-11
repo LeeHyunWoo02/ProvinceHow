@@ -2,6 +2,7 @@ package SDD.smash.domain.subscription.infrastructure.mail;
 
 import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
 import SDD.smash.domain.subscription.domain.model.EmailAddress;
+import SDD.smash.domain.subscription.domain.model.NewPolicyMail;
 import SDD.smash.domain.subscription.domain.model.SubscriptionId;
 import SDD.smash.domain.subscription.domain.model.SubscriptionToken;
 import SDD.smash.domain.subscription.domain.model.UnsubscribeToken;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,6 +61,56 @@ class SubscriptionMailComposerTest {
         OutgoingMail outgoing = new SubscriptionMailComposer(" https://api.example.com// ").confirmation(mail());
 
         assertThat(outgoing.unsubscribeUrl()).startsWith("https://api.example.com/api/subscriptions/unsubscribe?");
+    }
+
+    // ------------------------------------------------------------------ 새 정책 알림
+
+    private static NewPolicyMail.Region region(String name, long subscriptionId, NewPolicyMail.Policy... policies) {
+        return new NewPolicyMail.Region(name, List.of(policies),
+                new UnsubscribeToken(SubscriptionId.of(subscriptionId), SIGNATURE));
+    }
+
+    @Test
+    @DisplayName("지역이 하나인 알림은 제목에 지역을 적고 수신 거부 헤더를 단다")
+    void singleRegionNotificationCarriesRegionAndHeader() {
+        NewPolicyMail mail = new NewPolicyMail(EmailAddress.of("user@example.com"), List.of(
+                region("경상북도 안동시", 12L,
+                        new NewPolicyMail.Policy("청년 월세 지원", "https://example.test/1"),
+                        new NewPolicyMail.Policy("청년 전세 대출", " "))));
+
+        OutgoingMail outgoing = new SubscriptionMailComposer("https://api.example.com").newPolicies(mail);
+
+        String unsubscribeUrl = "https://api.example.com/api/subscriptions/unsubscribe?token=12." + SIGNATURE;
+        assertThat(outgoing.type()).isEqualTo("new_policy");
+        assertThat(outgoing.subject()).isEqualTo("[지방어때] 경상북도 안동시에 새 청년정책 2건이 등록됐습니다");
+        assertThat(outgoing.text())
+                .contains("■ 경상북도 안동시 (2건)")
+                .contains("- 청년 월세 지원\n  신청: https://example.test/1")
+                // 신청 주소가 비면 신청 줄을 적지 않는다
+                .contains("- 청년 전세 대출\n")
+                .doesNotContain("신청:  ")
+                .contains("수신 거부")
+                .contains(unsubscribeUrl);
+        assertThat(outgoing.unsubscribeUrl()).isEqualTo(unsubscribeUrl);
+    }
+
+    @Test
+    @DisplayName("지역이 여럿인 알림은 지역마다 수신 거부 링크를 적고 헤더는 달지 않는다")
+    void multiRegionNotificationListsPerRegionLinksWithoutHeader() {
+        NewPolicyMail mail = new NewPolicyMail(EmailAddress.of("user@example.com"), List.of(
+                region("경상북도 안동시", 12L, new NewPolicyMail.Policy("청년 월세 지원", "https://example.test/1")),
+                region("전북특별자치도 전주시", 13L, new NewPolicyMail.Policy(null, ""))));
+
+        OutgoingMail outgoing = new SubscriptionMailComposer("https://api.example.com").newPolicies(mail);
+
+        assertThat(outgoing.subject()).isEqualTo("[지방어때] 관심 지역에 새 청년정책 2건이 등록됐습니다");
+        assertThat(outgoing.text())
+                .contains("■ 경상북도 안동시 (1건)")
+                .contains("■ 전북특별자치도 전주시 (1건)")
+                .contains("- (이름 없음)")
+                .contains("- 경상북도 안동시: https://api.example.com/api/subscriptions/unsubscribe?token=12." + SIGNATURE)
+                .contains("- 전북특별자치도 전주시: https://api.example.com/api/subscriptions/unsubscribe?token=13." + SIGNATURE);
+        assertThat(outgoing.unsubscribeUrl()).isNull();
     }
 
     @Test

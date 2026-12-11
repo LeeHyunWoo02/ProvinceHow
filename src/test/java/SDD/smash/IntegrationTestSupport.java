@@ -1,5 +1,6 @@
 package SDD.smash;
 
+import SDD.smash.domain.subscription.infrastructure.scheduler.NewPolicyNotificationScheduler;
 import SDD.smash.domain.support.infrastructure.scheduler.SupportPolicyRefreshScheduler;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -43,6 +44,13 @@ public abstract class IntegrationTestSupport {
      */
     @MockitoBean
     private SupportPolicyRefreshScheduler supportPolicyRefreshScheduler;
+
+    /**
+     * 매일 오전 9시(KST)에 Redis 의 새 정책을 읽어 구독자에게 메일을 보낸다.
+     * 테스트가 그 시각에 걸쳐 돌면 실제로 실행되므로 대역으로 바꾼다.
+     */
+    @MockitoBean
+    private NewPolicyNotificationScheduler newPolicyNotificationScheduler;
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {

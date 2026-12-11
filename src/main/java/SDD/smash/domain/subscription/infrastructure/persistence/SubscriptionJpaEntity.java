@@ -77,4 +77,11 @@ public class SubscriptionJpaEntity {
     /** 이 신청에 보낸 확인 메일 수. 한 신청당 발송 횟수 제한에 쓴다. */
     @Column(name = "confirm_mail_count", nullable = false)
     private Integer confirmMailCount;
+
+    /**
+     * 새 정책 알림의 기준 시각. 이 시각까지 처음 수집된 정책은 알렸다.
+     * 알림 메일 발송에 성공했을 때만 앞으로 간다. 아직 알림을 보낸 적이 없으면 비어 있다(확정 시각을 쓴다).
+     */
+    @Column(name = "notified_until")
+    private LocalDateTime notifiedUntil;
 }

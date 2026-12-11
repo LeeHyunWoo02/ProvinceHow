@@ -1,6 +1,8 @@
 package SDD.smash.domain.support.domain.model;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 지원정책 한 번의 수집 결과. <b>"수집하지 못했다"와 "수집했는데 0건이다"를 구분</b>하기 위한 값 객체다.
@@ -36,5 +38,16 @@ public record SupportPolicyCollection(boolean collected, List<SupportPolicy> pol
     /** 수집된 정책 수. 수집 실패면 0이다(0건 수집과 값이 같으므로 {@link #collected()} 로 구분한다). */
     public int size() {
         return policies.size();
+    }
+
+    /** 수집된 정책의 번호. 번호가 없는 정책은 빠지고, 같은 번호는 한 번만 담긴다. */
+    public Set<SupportPolicyNo> policyNos() {
+        Set<SupportPolicyNo> numbers = new LinkedHashSet<>();
+        for (SupportPolicy policy : policies) {
+            if (policy.policyNo() != null) {
+                numbers.add(policy.policyNo());
+            }
+        }
+        return numbers;
     }
 }

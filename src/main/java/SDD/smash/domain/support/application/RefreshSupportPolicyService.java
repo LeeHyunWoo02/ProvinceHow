@@ -4,6 +4,7 @@ import SDD.smash.domain.address.application.AddressQueryService;
 import SDD.smash.global.domain.model.SigunguCode;
 import SDD.smash.domain.support.domain.model.SupportPolicyCollection;
 import SDD.smash.domain.support.domain.model.SupportTag;
+import SDD.smash.domain.support.domain.port.SupportPolicyFirstSeenRepository;
 import SDD.smash.domain.support.domain.port.SupportPolicyProvider;
 import SDD.smash.domain.support.domain.port.SupportPolicyRepository;
 import SDD.smash.domain.support.domain.port.SupportScoreCache;
@@ -36,6 +37,12 @@ import java.util.List;
  * </ul>
  * 중단은 <b>실패가 아니라 정상 종료</b>다. 이미 성공한 조합의 저장은 그대로 남고 남은 조합은
  * 다음 실행이 이어받는다(LOCALDATA 의 일일 호출 예산 소진을 정상 종료로 다룬 것과 같은 결).
+ *
+ * <h2>처음 수집된 정책을 기록한다</h2>
+ * 수집에 성공한 조합은 정책 원본을 저장한 뒤, 처음 보는 정책 번호를 수집 시각과 함께 남긴다
+ * ({@link SupportPolicyFirstSeenRepository}). 구독 알림이 이 기록으로 새 정책을 찾는다. 조합의 첫 기록은
+ * 기준선이라 그때 있던 정책은 새 정책이 아니다. 이 기록에 실패해도 원본 저장은 성공으로 센다 —
+ * 기록되지 못한 정책은 다음 수집에서 처음 보는 정책으로 기록된다(알림이 그만큼 늦어질 뿐이다).
  */
 @Service
 @Slf4j
@@ -44,6 +51,7 @@ public class RefreshSupportPolicyService {
     private final AddressQueryService addressQueryService;
     private final SupportPolicyProvider supportPolicyProvider;
     private final SupportPolicyRepository supportPolicyRepository;
+    private final SupportPolicyFirstSeenRepository supportPolicyFirstSeenRepository;
     private final SupportScoreCache supportScoreCache;
 
     /** 0 이하면 연속 실패로 중단하지 않는다. */
@@ -57,12 +65,13 @@ public class RefreshSupportPolicyService {
             AddressQueryService addressQueryService,
             SupportPolicyProvider supportPolicyProvider,
             SupportPolicyRepository supportPolicyRepository,
+            SupportPolicyFirstSeenRepository supportPolicyFirstSeenRepository,
             SupportScoreCache supportScoreCache,
             @Value("${support.refresh.max-consecutive-failures:20}") int maxConsecutiveFailures,
             @Value("${support.refresh.deadline-minutes:45}") long deadlineMinutes) {
 
-        this(addressQueryService, supportPolicyProvider, supportPolicyRepository, supportScoreCache,
-                maxConsecutiveFailures, deadlineMinutes, Clock.systemUTC());
+        this(addressQueryService, supportPolicyProvider, supportPolicyRepository, supportPolicyFirstSeenRepository,
+                supportScoreCache, maxConsecutiveFailures, deadlineMinutes, Clock.systemUTC());
     }
 
     /** 시계를 고정해 종료 조건을 검증하기 위한 생성자. */
@@ -70,6 +79,7 @@ public class RefreshSupportPolicyService {
             AddressQueryService addressQueryService,
             SupportPolicyProvider supportPolicyProvider,
             SupportPolicyRepository supportPolicyRepository,
+            SupportPolicyFirstSeenRepository supportPolicyFirstSeenRepository,
             SupportScoreCache supportScoreCache,
             int maxConsecutiveFailures,
             long deadlineMinutes,
@@ -78,6 +88,7 @@ public class RefreshSupportPolicyService {
         this.addressQueryService = addressQueryService;
         this.supportPolicyProvider = supportPolicyProvider;
         this.supportPolicyRepository = supportPolicyRepository;
+        this.supportPolicyFirstSeenRepository = supportPolicyFirstSeenRepository;
         this.supportScoreCache = supportScoreCache;
         this.maxConsecutiveFailures = maxConsecutiveFailures;
         this.deadlineMillis = deadlineMinutes <= 0 ? 0 : deadlineMinutes * 60_000L;
@@ -103,6 +114,7 @@ public class RefreshSupportPolicyService {
         int skipped = 0;
         int failed = 0;
         int consecutiveFailures = 0;
+        FirstSeenTally firstSeen = new FirstSeenTally();
         StopReason stopReason = StopReason.NONE;
 
         outer:
@@ -124,6 +136,7 @@ public class RefreshSupportPolicyService {
                         succeeded++;
                         saved += collection.size();
                         consecutiveFailures = 0;
+                        recordFirstSeen(code, tag, collection, firstSeen);
                     }
                 } catch (RuntimeException e) {
                     // 저장소 장애 등. 사유는 여기서 남기고 다음 조합을 계속한다.
@@ -147,9 +160,39 @@ public class RefreshSupportPolicyService {
 
         supportScoreCache.evictAll();
         log.info("[SupportRefresh] 완료 saved={}, combinations={}, succeeded={}, skipped={}, failed={},"
-                        + " stopped={}, remaining={}, elapsed={}ms",
+                        + " stopped={}, remaining={}, newPolicies={}, baselines={}, firstSeenFailed={}, elapsed={}ms",
                 saved, combinations, succeeded, skipped, failed,
-                stopReason, total - combinations, clock.millis() - startedAt);
+                stopReason, total - combinations, firstSeen.newPolicies, firstSeen.baselines, firstSeen.failed,
+                clock.millis() - startedAt);
+    }
+
+    /**
+     * 처음 보는 정책을 기록한다. 원본을 저장한 <b>뒤에</b> 부른다 — 반대 순서면 원본 저장이 실패했을 때
+     * 기록만 남아, 알릴 때 정책 내용을 찾지 못하고 다음 수집에서는 이미 기록된 정책이라 다시 알릴 기회도 없다.
+     * 조합에 기준선이 없으면 지금 있는 정책을 기준선으로 남긴다(새 정책으로 세지 않는다).
+     */
+    private void recordFirstSeen(SigunguCode code, SupportTag tag, SupportPolicyCollection collection,
+                                 FirstSeenTally tally) {
+        try {
+            if (supportPolicyFirstSeenRepository.hasBaseline(code, tag)) {
+                tally.newPolicies += supportPolicyFirstSeenRepository.saveFirstSeen(
+                        code, tag, collection.policyNos(), clock.instant());
+            } else {
+                supportPolicyFirstSeenRepository.saveBaseline(code, tag, collection.policyNos());
+                tally.baselines++;
+            }
+        } catch (RuntimeException e) {
+            tally.failed++;
+            log.warn("[SupportRefresh] 첫 수집 기록 실패 sigungu={}, tag={} — 원본은 저장됐다."
+                    + " 기록되지 못한 정책은 다음 수집에서 기록된다", code.value(), tag, e);
+        }
+    }
+
+    /** 첫 수집 기록 집계: 새로 기록한 정책 수 / 기준선을 남긴 조합 수 / 기록에 실패한 조합 수. */
+    private static final class FirstSeenTally {
+        private int newPolicies;
+        private int baselines;
+        private int failed;
     }
 
     private boolean deadlineExceeded(long startedAt) {

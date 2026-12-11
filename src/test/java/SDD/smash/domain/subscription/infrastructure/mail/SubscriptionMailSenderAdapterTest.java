@@ -2,6 +2,7 @@ package SDD.smash.domain.subscription.infrastructure.mail;
 
 import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
 import SDD.smash.domain.subscription.domain.model.EmailAddress;
+import SDD.smash.domain.subscription.domain.model.NewPolicyMail;
 import SDD.smash.domain.subscription.domain.model.SubscriptionId;
 import SDD.smash.domain.subscription.domain.model.SubscriptionToken;
 import SDD.smash.domain.subscription.domain.model.UnsubscribeToken;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -80,6 +82,49 @@ class SubscriptionMailSenderAdapterTest {
         assertThatThrownBy(() -> adapter.sendConfirmation(mail())).isInstanceOf(DomainException.class);
 
         then(smtpMailClient).should(never()).send(any());
+    }
+
+    @Test
+    @DisplayName("보낼 수 있는지는 예외 없이 참·거짓으로도 묻는다")
+    void reportsAvailabilityWithoutThrowing() {
+        assertThat(adapter(true, BASE_URL, SECRET).isAvailable()).isTrue();
+        assertThat(adapter(false, BASE_URL, SECRET).isAvailable()).isFalse();
+        assertThat(skipped()).isZero();
+    }
+
+    @Test
+    @DisplayName("새 정책 알림을 만들어 발송기로 넘긴다")
+    void sendsComposedNewPolicyMail() {
+        SubscriptionMailSenderAdapter adapter = adapter(true, BASE_URL, SECRET);
+
+        adapter.sendNewPolicies(newPolicyMail());
+
+        ArgumentCaptor<OutgoingMail> captor = ArgumentCaptor.forClass(OutgoingMail.class);
+        then(smtpMailClient).should().send(captor.capture());
+        assertThat(captor.getValue().type()).isEqualTo("new_policy");
+        assertThat(captor.getValue().text()).contains("청년 월세 지원");
+    }
+
+    @Test
+    @DisplayName("보낼 수 없는 상태면 새 정책 알림도 보내지 않고 건너뜀을 센다")
+    void skipsNewPolicyMailWhenUnavailable() {
+        SubscriptionMailSenderAdapter adapter = adapter(false, BASE_URL, SECRET);
+
+        assertThatThrownBy(() -> adapter.sendNewPolicies(newPolicyMail()))
+                .isInstanceOf(DomainException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.SUBSCRIPTION_MAIL_UNAVAILABLE);
+
+        then(smtpMailClient).should(never()).send(any());
+        Counter counter = registry.find("smash.mail.sends")
+                .tag("type", "new_policy").tag("outcome", "skipped").counter();
+        assertThat(counter).isNotNull();
+        assertThat(counter.count()).isEqualTo(1.0d);
+    }
+
+    private static NewPolicyMail newPolicyMail() {
+        return new NewPolicyMail(EmailAddress.of("user@example.com"), List.of(new NewPolicyMail.Region(
+                "경상북도 안동시", List.of(new NewPolicyMail.Policy("청년 월세 지원", "https://example.test/1")),
+                new UnsubscribeToken(SubscriptionId.of(12L), "u".repeat(43)))));
     }
 
     private void assertUnavailable(SubscriptionMailSenderAdapter adapter) {
