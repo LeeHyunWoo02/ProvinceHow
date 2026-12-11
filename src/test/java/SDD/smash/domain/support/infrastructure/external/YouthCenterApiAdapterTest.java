@@ -1,6 +1,7 @@
 package SDD.smash.domain.support.infrastructure.external;
 
 import SDD.smash.domain.support.domain.model.SupportPolicyCollection;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
 import SDD.smash.global.config.YouthCenterProperties;
 import SDD.smash.global.domain.model.SigunguCode;
@@ -43,7 +44,7 @@ class YouthCenterApiAdapterTest {
 
     private static final String TWO_POLICIES = """
             {"resultCode":200,"resultMessage":"성공","result":{"youthPolicyList":[
-              {"plcyNm":"청년월세지원","aplyUrlAddr":"https://example.test/a","plcyKywdNm":"주거지원"},
+              {"plcyNo":"20250101005400110001","plcyNm":"청년월세지원","aplyUrlAddr":"https://example.test/a","plcyKywdNm":"주거지원"},
               {"plcyNm":"청년전세보증","aplyUrlAddr":"https://example.test/b","plcyKywdNm":"주거지원"}
             ]}}
             """;
@@ -181,6 +182,9 @@ class YouthCenterApiAdapterTest {
         assertThat(collection.policies().get(0).name()).isEqualTo("청년월세지원");
         assertThat(collection.policies().get(0).applyUrl()).isEqualTo("https://example.test/a");
         assertThat(collection.policies().get(0).keyword()).isEqualTo("주거지원");
+        assertThat(collection.policies().get(0).policyNo()).isEqualTo(SupportPolicyNo.of("20250101005400110001"));
+        // 번호가 없는 정책은 번호 없이 담긴다(새 정책 판별에서만 빠진다)
+        assertThat(collection.policies().get(1).policyNo()).isNull();
     }
 
     @Test

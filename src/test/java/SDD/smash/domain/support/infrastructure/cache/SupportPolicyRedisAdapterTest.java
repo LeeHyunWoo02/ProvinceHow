@@ -1,6 +1,7 @@
 package SDD.smash.domain.support.infrastructure.cache;
 
 import SDD.smash.domain.support.domain.model.SupportPolicy;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
 import SDD.smash.global.domain.model.SigunguCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,7 +71,7 @@ class SupportPolicyRedisAdapterTest {
 
         // when
         adapter.saveAll(JONGNO, SupportTag.HOUSING_SUPPORT,
-                List.of(new SupportPolicy("청년월세지원", "https://example.test", "주거지원")));
+                List.of(new SupportPolicy(SupportPolicyNo.of("R2025010100001"), "청년월세지원", "https://example.test", "주거지원")));
 
         // then — TTL 인자가 있는 오버로드도, 별도 expire 도 호출되지 않는다
         then(listValueOperations).should().set(eq(LIST_KEY), any(SupportPolicyListPayload.class));
@@ -94,7 +95,7 @@ class SupportPolicyRedisAdapterTest {
 
         // when
         adapter.saveAll(JONGNO, SupportTag.HOUSING_SUPPORT,
-                List.of(new SupportPolicy("청년월세지원", "https://example.test", "주거지원")));
+                List.of(new SupportPolicy(SupportPolicyNo.of("R2025010100001"), "청년월세지원", "https://example.test", "주거지원")));
 
         // then
         then(listValueOperations).should().set(eq(LIST_KEY), captor.capture());
@@ -118,11 +119,11 @@ class SupportPolicyRedisAdapterTest {
     }
 
     @Test
-    @DisplayName("수집 시각이 없는 옛 페이로드도 그대로 복원된다")
-    void readsLegacyPayloadWithoutCollectionTime() {
-        // given — TTL 시절에 저장된 값에는 collectedAt 이 없다
+    @DisplayName("수집 시각과 정책 번호가 없는 옛 페이로드도 그대로 복원된다(번호는 비어 있다)")
+    void readsLegacyPayloadWithoutCollectionTimeOrPolicyNo() {
+        // given — TTL 시절에 저장된 값에는 collectedAt 이, 번호 도입 전 값에는 policyNo 가 없다
         SupportPolicyListPayload legacy = new SupportPolicyListPayload();
-        legacy.setPolicies(List.of(new SupportPolicyPayload("청년월세지원", "https://example.test", "주거지원")));
+        legacy.setPolicies(List.of(new SupportPolicyPayload(null, "청년월세지원", "https://example.test", "주거지원")));
         given(supportListRedisTemplate.opsForValue()).willReturn(listValueOperations);
         given(listValueOperations.get(LIST_KEY)).willReturn(legacy);
 
@@ -131,7 +132,27 @@ class SupportPolicyRedisAdapterTest {
 
         // then
         assertThat(policies).containsExactly(
-                new SupportPolicy("청년월세지원", "https://example.test", "주거지원"));
+                new SupportPolicy(null, "청년월세지원", "https://example.test", "주거지원"));
+    }
+
+    @Test
+    @DisplayName("정책 번호를 페이로드에 저장하고 읽을 때 그대로 복원한다")
+    void roundTripsPolicyNo() {
+        // given
+        given(supportListRedisTemplate.opsForValue()).willReturn(listValueOperations);
+        given(redisTemplate.opsForValue()).willReturn(valueOperations);
+        ArgumentCaptor<SupportPolicyListPayload> captor = ArgumentCaptor.forClass(SupportPolicyListPayload.class);
+        SupportPolicy policy =
+                new SupportPolicy(SupportPolicyNo.of("R2025010100001"), "청년월세지원", "https://example.test", "주거지원");
+
+        // when — 저장한 페이로드를 그대로 다시 읽힌다
+        adapter.saveAll(JONGNO, SupportTag.HOUSING_SUPPORT, List.of(policy));
+        then(listValueOperations).should().set(eq(LIST_KEY), captor.capture());
+        given(listValueOperations.get(LIST_KEY)).willReturn(captor.getValue());
+
+        // then
+        assertThat(captor.getValue().getPolicies().get(0).getPolicyNo()).isEqualTo("R2025010100001");
+        assertThat(adapter.findBy(JONGNO, SupportTag.HOUSING_SUPPORT)).containsExactly(policy);
     }
 
     @Test

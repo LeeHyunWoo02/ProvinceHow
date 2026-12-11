@@ -26,7 +26,7 @@ class HmacUnsubscribeSignerTest {
 
     private static Subscription subscription(long id, String email, String sigungu) {
         return Subscription.reconstitute(SubscriptionId.of(id), EmailAddress.of(email), SigunguCode.of(sigungu),
-                SubscriptionStatus.PENDING, NOW, null, TokenHash.of("a".repeat(64)), NOW.plusSeconds(60), NOW, 1);
+                SubscriptionStatus.PENDING, NOW, null, TokenHash.of("a".repeat(64)), NOW.plusSeconds(60), NOW, 1, null);
     }
 
     @Test

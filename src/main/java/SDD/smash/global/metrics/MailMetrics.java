@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  * <p>메트릭: {@code smash_mail_sends_total{type, outcome}} (outcome = success|failure|skipped)
  *
  * <p>태그 키는 {@code type}, {@code outcome} 두 개로 고정한다({@link ExternalApiMetrics} 와 같은 이유).
- * {@code type} 은 메일 종류다: {@code confirmation}. 수신자 주소 같은 값은 태그에 넣지 않는다.
+ * {@code type} 은 메일 종류다: {@code confirmation}, {@code new_policy}. 수신자 주소 같은 값은 태그에 넣지 않는다.
  */
 @Component
 @RequiredArgsConstructor

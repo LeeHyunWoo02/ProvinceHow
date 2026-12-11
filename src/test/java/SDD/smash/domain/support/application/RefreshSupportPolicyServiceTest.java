@@ -3,7 +3,9 @@ package SDD.smash.domain.support.application;
 import SDD.smash.domain.address.application.AddressQueryService;
 import SDD.smash.domain.support.domain.model.SupportPolicy;
 import SDD.smash.domain.support.domain.model.SupportPolicyCollection;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
+import SDD.smash.domain.support.domain.port.SupportPolicyFirstSeenRepository;
 import SDD.smash.domain.support.domain.port.SupportPolicyProvider;
 import SDD.smash.domain.support.domain.port.SupportPolicyRepository;
 import SDD.smash.domain.support.domain.port.SupportScoreCache;
@@ -27,6 +29,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,12 +51,13 @@ class RefreshSupportPolicyServiceTest {
     private static final SigunguCode JONGNO = SigunguCode.of("11110");
     private static final SigunguCode JUNGGU = SigunguCode.of("11140");
     private static final SupportPolicy EXISTING =
-            new SupportPolicy("작년부터 있던 정책", "https://example.test/old", "주거지원");
+            new SupportPolicy(SupportPolicyNo.of("P-OLD"), "작년부터 있던 정책", "https://example.test/old", "주거지원");
     private static final SupportPolicy FRESH =
-            new SupportPolicy("새로 받은 정책", "https://example.test/new", "주거지원");
+            new SupportPolicy(SupportPolicyNo.of("P-NEW"), "새로 받은 정책", "https://example.test/new", "주거지원");
 
     /** 데드라인을 검증하지 않는 테스트는 시간이 흐르지 않는 시계를 쓴다. */
-    private static final Clock FROZEN = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
+    private static final Instant FROZEN_AT = Instant.parse("2026-12-11T00:00:00Z");
+    private static final Clock FROZEN = Clock.fixed(FROZEN_AT, ZoneOffset.UTC);
 
     @Mock
     private AddressQueryService addressQueryService;
@@ -63,6 +67,7 @@ class RefreshSupportPolicyServiceTest {
     private SupportScoreCache supportScoreCache;
 
     private InMemorySupportPolicyRepository supportPolicyRepository;
+    private InMemoryFirstSeenRepository firstSeenRepository;
 
     private Logger serviceLogger;
     private ListAppender<ILoggingEvent> logs;
@@ -70,6 +75,7 @@ class RefreshSupportPolicyServiceTest {
     @BeforeEach
     void setUp() {
         supportPolicyRepository = new InMemorySupportPolicyRepository();
+        firstSeenRepository = new InMemoryFirstSeenRepository();
 
         logs = new ListAppender<>();
         logs.start();
@@ -89,7 +95,8 @@ class RefreshSupportPolicyServiceTest {
 
     private RefreshSupportPolicyService service(int maxConsecutiveFailures, long deadlineMinutes, Clock clock) {
         return new RefreshSupportPolicyService(addressQueryService, supportPolicyProvider,
-                supportPolicyRepository, supportScoreCache, maxConsecutiveFailures, deadlineMinutes, clock);
+                supportPolicyRepository, firstSeenRepository, supportScoreCache,
+                maxConsecutiveFailures, deadlineMinutes, clock);
     }
 
     // ------------------------------------------------------------------ 보존 / 집계
@@ -156,6 +163,80 @@ class RefreshSupportPolicyServiceTest {
                 .contains("failed=1")
                 .contains("stopped=NONE")
                 .contains("remaining=0");
+    }
+
+    // ------------------------------------------------------------------ 첫 수집 기록
+
+    @Test
+    @DisplayName("조합을 처음 기록할 때는 그때 있던 정책을 기준선으로 남기고 새 정책으로 세지 않는다")
+    void recordsBaselineOnFirstRecordingOfCombination() {
+        // given
+        given(addressQueryService.getAllSigunguCodes()).willReturn(List.of(JONGNO));
+        given(supportPolicyProvider.fetch(any(), any())).willReturn(SupportPolicyCollection.of(List.of(EXISTING)));
+
+        // when
+        service().refreshAll();
+
+        // then — 4개 태그 모두 기준선이 생기고, 첫 수집 시각이 붙은 정책은 없다
+        for (SupportTag tag : SupportTag.values()) {
+            assertThat(firstSeenRepository.hasBaseline(JONGNO, tag)).isTrue();
+            assertThat(firstSeenRepository.baseline(JONGNO, tag)).containsExactly(EXISTING.policyNo());
+            assertThat(firstSeenRepository.firstSeenAt(JONGNO, tag)).isEmpty();
+        }
+        assertThat(completionLog()).contains("newPolicies=0").contains("baselines=4").contains("firstSeenFailed=0");
+    }
+
+    @Test
+    @DisplayName("기준선이 있는 조합은 처음 보는 정책만 수집 시각과 함께 기록한다")
+    void recordsOnlyUnseenPoliciesAfterBaseline() {
+        // given — 기준선에는 EXISTING 만 있었다
+        given(addressQueryService.getAllSigunguCodes()).willReturn(List.of(JONGNO));
+        for (SupportTag tag : SupportTag.values()) {
+            firstSeenRepository.saveBaseline(JONGNO, tag, Set.of(EXISTING.policyNo()));
+        }
+        given(supportPolicyProvider.fetch(any(), any()))
+                .willReturn(SupportPolicyCollection.of(List.of(EXISTING, FRESH)));
+
+        // when
+        service().refreshAll();
+
+        // then
+        assertThat(firstSeenRepository.firstSeenAt(JONGNO, SupportTag.HOUSING_SUPPORT))
+                .containsExactly(Map.entry(FRESH.policyNo(), FROZEN_AT));
+        assertThat(completionLog()).contains("newPolicies=4").contains("baselines=0");
+    }
+
+    @Test
+    @DisplayName("수집에 실패한 조합은 첫 수집 기록도 남기지 않는다")
+    void recordsNothingWhenCollectionFails() {
+        // given
+        given(addressQueryService.getAllSigunguCodes()).willReturn(List.of(JONGNO));
+        given(supportPolicyProvider.fetch(any(), any())).willReturn(SupportPolicyCollection.notCollected());
+
+        // when
+        service().refreshAll();
+
+        // then — 기준선도 안 생긴다. 다음에 수집에 성공할 때 기준선이 잡힌다.
+        assertThat(firstSeenRepository.hasBaseline(JONGNO, SupportTag.HOUSING_SUPPORT)).isFalse();
+    }
+
+    @Test
+    @DisplayName("첫 수집 기록에 실패해도 원본 저장은 성공으로 센다")
+    void countsSaveAsSucceededEvenWhenFirstSeenRecordingFails() {
+        // given
+        given(addressQueryService.getAllSigunguCodes()).willReturn(List.of(JONGNO));
+        given(supportPolicyProvider.fetch(any(), any())).willReturn(SupportPolicyCollection.of(List.of(FRESH)));
+        firstSeenRepository.failing = true;
+
+        // when
+        service().refreshAll();
+
+        // then
+        assertThat(supportPolicyRepository.findBy(JONGNO, SupportTag.HOUSING_SUPPORT)).containsExactly(FRESH);
+        assertThat(completionLog())
+                .contains("succeeded=4")
+                .contains("failed=0")
+                .contains("firstSeenFailed=4");
     }
 
     // ------------------------------------------------------------------ 연속 실패 중단
@@ -321,6 +402,63 @@ class RefreshSupportPolicyServiceTest {
 
         void resetCallCount() {
             saveCalls = 0;
+        }
+
+        private String key(SigunguCode code, SupportTag tag) {
+            return code.value() + ":" + tag.name();
+        }
+    }
+
+    /** 첫 수집 기록 Fake. 기준선 정책과 시각이 붙은 정책을 따로 들고 있다. */
+    private static class InMemoryFirstSeenRepository implements SupportPolicyFirstSeenRepository {
+
+        private final Map<String, Set<SupportPolicyNo>> baselines = new HashMap<>();
+        private final Map<String, Map<SupportPolicyNo, Instant>> firstSeen = new HashMap<>();
+        private boolean failing;
+
+        @Override
+        public boolean hasBaseline(SigunguCode code, SupportTag tag) {
+            failIfAsked();
+            return baselines.containsKey(key(code, tag));
+        }
+
+        @Override
+        public void saveBaseline(SigunguCode code, SupportTag tag, Set<SupportPolicyNo> policyNos) {
+            failIfAsked();
+            baselines.computeIfAbsent(key(code, tag), k -> new HashSet<>()).addAll(policyNos);
+        }
+
+        @Override
+        public int saveFirstSeen(SigunguCode code, SupportTag tag, Set<SupportPolicyNo> policyNos, Instant collectedAt) {
+            failIfAsked();
+            Set<SupportPolicyNo> known = baselines.getOrDefault(key(code, tag), Set.of());
+            Map<SupportPolicyNo, Instant> seen = firstSeen.computeIfAbsent(key(code, tag), k -> new LinkedHashMap<>());
+            int added = 0;
+            for (SupportPolicyNo policyNo : policyNos) {
+                if (!known.contains(policyNo) && seen.putIfAbsent(policyNo, collectedAt) == null) {
+                    added++;
+                }
+            }
+            return added;
+        }
+
+        @Override
+        public Set<SupportPolicyNo> findFirstSeenBetween(SigunguCode code, SupportTag tag, Instant after, Instant until) {
+            throw new UnsupportedOperationException("리프레시는 조회하지 않는다");
+        }
+
+        Set<SupportPolicyNo> baseline(SigunguCode code, SupportTag tag) {
+            return baselines.getOrDefault(key(code, tag), Set.of());
+        }
+
+        Map<SupportPolicyNo, Instant> firstSeenAt(SigunguCode code, SupportTag tag) {
+            return firstSeen.getOrDefault(key(code, tag), Map.of());
+        }
+
+        private void failIfAsked() {
+            if (failing) {
+                throw new IllegalStateException("저장소 장애");
+            }
         }
 
         private String key(SigunguCode code, SupportTag tag) {

@@ -71,7 +71,7 @@ class InMemorySubscriptionRepository implements SubscriptionRepository {
         long id = ++sequence;
         rows.put(id, Subscription.reconstitute(SubscriptionId.of(id), s.email(), s.sigunguCode(), s.status(),
                 s.requestedAt(), s.confirmedAt(), s.confirmTokenHash(), s.confirmExpiresAt(),
-                s.lastMailSentAt(), s.confirmMailCount()));
+                s.lastMailSentAt(), s.confirmMailCount(), s.notifiedUntil()));
         return true;
     }
 
@@ -97,5 +97,10 @@ class InMemorySubscriptionRepository implements SubscriptionRepository {
         return rows.values().stream()
                 .filter(s -> s.sigunguCode().equals(sigunguCode) && s.isConfirmed())
                 .toList();
+    }
+
+    @Override
+    public List<Subscription> findAllConfirmed() {
+        return rows.values().stream().filter(Subscription::isConfirmed).toList();
     }
 }

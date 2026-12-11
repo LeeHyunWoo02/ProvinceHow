@@ -26,11 +26,23 @@ class SubscriptionJpaMapperTest {
     void roundTripsConfirmedSubscription() {
         Subscription original = Subscription.reconstitute(SubscriptionId.of(3L), EmailAddress.of("user@example.com"),
                 SigunguCode.of("47170"), SubscriptionStatus.CONFIRMED, NOW, NOW.plusSeconds(90),
-                TokenHash.of("a".repeat(64)), NOW.plusSeconds(86_400), NOW, 2);
+                TokenHash.of("a".repeat(64)), NOW.plusSeconds(86_400), NOW, 2, NOW.plusSeconds(3_600));
 
         Subscription restored = mapper.toDomain(mapper.toJpaEntity(original));
 
         assertThat(restored).usingRecursiveComparison().isEqualTo(original);
+        assertThat(restored.notifiedUntil()).isEqualTo(NOW.plusSeconds(3_600));
+    }
+
+    @Test
+    @DisplayName("알림을 보낸 적이 없는 구독은 알림 기준 시각 컬럼이 비어 있다")
+    void leavesNotifiedUntilEmptyBeforeFirstNotification() {
+        Subscription confirmed = Subscription.reconstitute(SubscriptionId.of(4L), EmailAddress.of("user@example.com"),
+                SigunguCode.of("47170"), SubscriptionStatus.CONFIRMED, NOW, NOW.plusSeconds(90),
+                TokenHash.of("c".repeat(64)), NOW.plusSeconds(86_400), NOW, 1, null);
+
+        assertThat(mapper.toJpaEntity(confirmed).getNotifiedUntil()).isNull();
+        assertThat(mapper.toDomain(mapper.toJpaEntity(confirmed)).newPoliciesSince()).isEqualTo(NOW.plusSeconds(90));
     }
 
     @Test

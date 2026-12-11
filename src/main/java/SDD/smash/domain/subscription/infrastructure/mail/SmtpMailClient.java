@@ -103,8 +103,11 @@ public class SmtpMailClient {
         helper.setSubject(mail.subject());
         helper.setText(mail.text(), false);
         // 메일 클라이언트의 "수신 거부" 버튼이 쓰는 헤더(RFC 2369 / RFC 8058 원클릭).
-        message.setHeader("List-Unsubscribe", "<" + mail.unsubscribeUrl() + ">");
-        message.setHeader("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        // 해지할 대상이 하나로 정해지지 않는 메일(지역이 여럿인 알림)은 주소가 없어 붙이지 않는다.
+        if (mail.unsubscribeUrl() != null) {
+            message.setHeader("List-Unsubscribe", "<" + mail.unsubscribeUrl() + ">");
+            message.setHeader("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        }
         return message;
     }
 

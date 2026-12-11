@@ -28,7 +28,8 @@ public class SubscriptionJpaMapper {
                 TokenHash.of(e.getConfirmTokenHash()),
                 toInstant(e.getConfirmExpiresAt()),
                 toInstant(e.getLastMailSentAt()),
-                e.getConfirmMailCount());
+                e.getConfirmMailCount(),
+                toInstant(e.getNotifiedUntil()));
     }
 
     public SubscriptionJpaEntity toJpaEntity(Subscription s) {
@@ -43,6 +44,7 @@ public class SubscriptionJpaMapper {
                 .confirmExpiresAt(toLocal(s.confirmExpiresAt()))
                 .lastMailSentAt(toLocal(s.lastMailSentAt()))
                 .confirmMailCount(s.confirmMailCount())
+                .notifiedUntil(toLocal(s.notifiedUntil()))
                 .build();
     }
 

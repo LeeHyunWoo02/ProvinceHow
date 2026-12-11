@@ -85,4 +85,10 @@ public class SubscriptionRepositoryAdapter implements SubscriptionRepository {
         return jpaRepository.findAllBySigunguCodeAndStatus(sigunguCode.value(), SubscriptionStatus.CONFIRMED)
                 .stream().map(mapper::toDomain).toList();
     }
+
+    @Override
+    public List<Subscription> findAllConfirmed() {
+        return jpaRepository.findAllByStatusOrderByEmailAscIdAsc(SubscriptionStatus.CONFIRMED)
+                .stream().map(mapper::toDomain).toList();
+    }
 }
