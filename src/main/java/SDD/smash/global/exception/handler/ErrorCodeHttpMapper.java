@@ -29,6 +29,15 @@ final class ErrorCodeHttpMapper {
         STATUS.put(ErrorCode.PRICE_AMOUNT_NOT_VALID, HttpStatus.BAD_REQUEST);
         STATUS.put(ErrorCode.SCORE_OUT_OF_RANGE, HttpStatus.BAD_REQUEST);
 
+        STATUS.put(ErrorCode.EMAIL_NOT_VALID, HttpStatus.BAD_REQUEST);
+        STATUS.put(ErrorCode.SUBSCRIPTION_LINK_INVALID, HttpStatus.NOT_FOUND);
+        // 확인 메일이 나가지 못했다(메일 서버 쪽 실패). 프론트는 "잠시 후 다시 시도"를 안내한다.
+        STATUS.put(ErrorCode.SUBSCRIPTION_MAIL_SEND_FAILED, HttpStatus.BAD_GATEWAY);
+        // 메일 발송 설정이 없어 신청 자체를 받지 않는다. 다시 시도해도 결과가 같다.
+        STATUS.put(ErrorCode.SUBSCRIPTION_MAIL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE);
+        // 한 IP 의 구독 신청이 한도를 넘었다. 응답은 컨트롤러 앞의 IpRateLimitFilter 가 직접 쓴다(Retry-After 포함).
+        STATUS.put(ErrorCode.SUBSCRIPTION_RATE_LIMITED, HttpStatus.TOO_MANY_REQUESTS);
+
         STATUS.put(ErrorCode.VALIDATION_FAILED, HttpStatus.BAD_REQUEST);
         STATUS.put(ErrorCode.BIND_FAILED, HttpStatus.BAD_REQUEST);
         STATUS.put(ErrorCode.MALFORMED_JSON, HttpStatus.BAD_REQUEST);
