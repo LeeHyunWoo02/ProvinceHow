@@ -11,6 +11,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -29,8 +31,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SubscriptionLinkControllerTest {
 
     private static final String TOKEN = "t".repeat(43);
-    private static final SubscriptionLinkView READY = new SubscriptionLinkView(LinkState.READY, "경상북도 안동시");
-    private static final SubscriptionLinkView DONE = new SubscriptionLinkView(LinkState.DONE, "경상북도 안동시");
+    private static final SubscriptionLinkView READY = new SubscriptionLinkView(LinkState.READY, List.of("경상북도 안동시"));
+    private static final SubscriptionLinkView DONE = new SubscriptionLinkView(LinkState.DONE, List.of("경상북도 안동시"));
 
     @Autowired
     MockMvc mockMvc;
@@ -69,6 +71,30 @@ class SubscriptionLinkControllerTest {
                 .andExpect(content().string(not(containsString("<form"))));
 
         then(subscriptionService).should().confirm(TOKEN);
+    }
+
+    @Test
+    @DisplayName("묶음 확정 링크는 토큰을 그대로 넘기고, 화면에 지역을 모두 적으며 버튼 하나로 확정한다")
+    void bundleConfirmLinkListsEveryRegion() throws Exception {
+        String bundle = TOKEN + "." + "v".repeat(43);
+        List<String> names = List.of("경상북도 안동시", "전라남도 순천시");
+        given(subscriptionService.viewConfirmation(bundle)).willReturn(new SubscriptionLinkView(LinkState.READY, names));
+        given(subscriptionService.confirm(bundle)).willReturn(new SubscriptionLinkView(LinkState.DONE, names));
+
+        mockMvc.perform(get("/api/subscriptions/confirm").param("token", bundle))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("경상북도 안동시, 전라남도 순천시")))
+                .andExpect(content().string(containsString("name=\"token\" value=\"" + bundle + "\"")))
+                .andExpect(content().string(containsString("구독 확정하기")))
+                .andExpect(content().string(containsString("<a href=\"privacy\">개인정보 처리방침</a>")));
+        then(subscriptionService).should(never()).confirm(any());
+
+        mockMvc.perform(post("/api/subscriptions/confirm").param("token", bundle))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("구독이 확정되었습니다")))
+                .andExpect(content().string(containsString("경상북도 안동시, 전라남도 순천시")))
+                .andExpect(content().string(containsString("<a href=\"privacy\">개인정보 처리방침</a>")));
+        then(subscriptionService).should().confirm(bundle);
     }
 
     @Test
@@ -114,7 +140,8 @@ class SubscriptionLinkControllerTest {
                         .contentType("application/x-www-form-urlencoded")
                         .content("List-Unsubscribe=One-Click"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("수신 거부가 완료되었습니다")));
+                .andExpect(content().string(containsString("수신 거부가 완료되었습니다")))
+                .andExpect(content().string(containsString("<strong>경상북도 안동시</strong> 알림 구독을 해지")));
 
         then(subscriptionService).should().unsubscribe(TOKEN);
     }
@@ -124,7 +151,7 @@ class SubscriptionLinkControllerTest {
     void escapesUntrustedValues() throws Exception {
         String evil = "\"><script>alert(1)</script>";
         given(subscriptionService.viewConfirmation(evil))
-                .willReturn(new SubscriptionLinkView(LinkState.READY, "<b>안동</b>"));
+                .willReturn(new SubscriptionLinkView(LinkState.READY, List.of("<b>안동</b>")));
 
         mockMvc.perform(get("/api/subscriptions/confirm").param("token", evil))
                 .andExpect(content().string(not(containsString("<script>"))))

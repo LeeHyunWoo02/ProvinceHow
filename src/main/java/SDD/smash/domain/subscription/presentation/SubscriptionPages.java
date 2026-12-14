@@ -41,8 +41,9 @@ final class SubscriptionPages {
         };
     }
 
+    /** 링크가 다루는 지역들. 확정 링크는 여러 지역일 수 있다("경상북도 안동시, 전라남도 순천시"). */
     private static String region(SubscriptionLinkView view) {
-        return "<strong>" + escape(view.regionName()) + "</strong>";
+        return "<strong>" + escape(String.join(", ", view.regionNames())) + "</strong>";
     }
 
     /** 토큰은 주소가 아니라 본문으로 보낸다. */

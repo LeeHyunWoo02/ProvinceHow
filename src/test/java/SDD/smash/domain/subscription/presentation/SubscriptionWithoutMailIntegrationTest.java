@@ -72,4 +72,19 @@ class SubscriptionWithoutMailIntegrationTest extends IntegrationTestSupport {
                 "SELECT COUNT(*) FROM region_subscription WHERE email = 'nomail@example.com'", Integer.class);
         assertThat(rows).isZero();
     }
+
+    @Test
+    @DisplayName("여러 지역 신청도 SMTP 설정이 없으면 503 SUBSCRIPTION_MAIL_UNAVAILABLE 이고 어느 지역도 저장하지 않는다")
+    void multiRegionSubscribeAnswers503AndStoresNothing() throws Exception {
+        mockMvc.perform(post("/api/subscriptions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"nomail-multi@example.com\",\"sigunguCodes\":[\"47170\",\"46150\"],"
+                                + "\"privacyConsent\":true}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_MAIL_UNAVAILABLE"));
+
+        Integer rows = new JdbcTemplate(dataSource).queryForObject(
+                "SELECT COUNT(*) FROM region_subscription WHERE email = 'nomail-multi@example.com'", Integer.class);
+        assertThat(rows).isZero();
+    }
 }

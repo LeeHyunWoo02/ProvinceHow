@@ -251,6 +251,25 @@ class SubscriptionRateLimitIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("여러 지역을 담은 신청도 지역 수와 상관없이 요청 1건으로 센다")
+    void countsMultiRegionRequestOnce() throws Exception {
+        for (int i = 0; i < LIMIT; i++) {
+            mockMvc.perform(post("/api/subscriptions")
+                            .header("Origin", FRONT_ORIGIN)
+                            .header("X-Forwarded-For", CLIENT)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"user" + i + "@example.com\","
+                                    + "\"sigunguCodes\":[\"47170\",\"46150\",\"52110\"],\"privacyConsent\":true}"))
+                    .andExpect(status().isAccepted());
+        }
+
+        subscribe("blocked@example.com", CLIENT).andExpect(status().isTooManyRequests());
+        // 요청마다 확인 메일은 한 통이고 행은 지역마다 생긴다
+        then(subscriptionMailSender).should(times(LIMIT)).sendConfirmation(any());
+        assertThat(emails()).hasSize(LIMIT * 3);
+    }
+
+    @Test
     @DisplayName("Redis 에는 구독 전용 네임스페이스의 해시 키만 남고 IP 원문은 남지 않는다")
     void storesOnlyHashedKeysInOwnNamespace() throws Exception {
         exhaust(CLIENT);
