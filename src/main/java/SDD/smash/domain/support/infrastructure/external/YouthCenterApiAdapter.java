@@ -16,7 +16,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.regex.Pattern;
 
 /**
  * 청년정책(온통청년) API 어댑터. {@code SupportPolicyProvider} 포트 구현이다.
@@ -44,7 +46,10 @@ import java.time.Duration;
  * <h2>비밀값</h2>
  * URL 을 문자열로 조립하지 않고 {@code uriBuilder.queryParam(...)} 에 맡긴다(한글 태그 인코딩).
  * <b>어떤 로그에도 조립된 URL 을 남기지 않는다</b> — {@code apiKeyNm} 이 쿼리에 들어가기 때문이다.
- * WebClient 의 예외 메시지는 쿼리를 제거한 URI 만 담으므로 예외를 그대로 로깅해도 안전하다.
+ * 그래서 <b>예외 객체를 로거에 넘기지 않는다.</b> 예외 메시지는 쿼리를 뺀 URI 만 담지만, WebClient 가
+ * 붙이는 checkpoint({@code "Body from GET <전체 URL>"} 같은 suppressed 예외)에는 키가 든 전체 URL 이
+ * 들어가 스택 트레이스로 그대로 찍힌다(응답 크기 초과 실패에서 실제로 키가 로그에 남았다).
+ * 실패 로그에는 {@link #describeFailure(Throwable)} 의 한 줄 요약만 남긴다.
  *
  * <p>외부 API 어휘({@code zipCd}, {@code plcyKywdNm}, {@code apiKeyNm})는 이 클래스 밖으로 나가지 않는다.
  */
@@ -62,6 +67,14 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     private static final int PAGE_NUM = 1;
     private static final int PAGE_SIZE = 100;
     private static final String RETURN_TYPE = "json";
+
+    /** 로그 문자열에 섞인 {@code apiKeyNm=값} 을 찾는다. 값은 다음 {@code &} 나 공백 전까지다. */
+    private static final Pattern API_KEY_IN_QUERY = Pattern.compile(PARAM_API_KEY + "=[^&\\s]*");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    /** 실패 요약의 메시지 한 조각 최대 길이. 서버 텍스트가 섞여 무한정 길어지지 않게 한다. */
+    private static final int MAX_LOG_TEXT_LENGTH = 300;
+    /** 오류 응답 본문을 로그에 남기는 최대 길이. 오류 코드·메시지를 읽기에 충분한 앞부분만 남긴다. */
+    private static final int MAX_BODY_SNIPPET_LENGTH = 200;
 
     private final WebClient webClient;
     private final YouthCenterProperties properties;
@@ -138,8 +151,10 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
                     }
                     continue;
                 }
-                log.warn("[YouthCenter] fetch 실패 sigungu={}, tag={}, status={}, attempts={}"
-                        + " — 저장을 건너뛰고 기존 데이터를 보존한다", code.value(), tag, status, attempt, e);
+                // 403 은 호출 과다와 키 만료(e001 "invalid api key")가 같은 상태로 온다. 본문으로만 구분된다.
+                log.warn("[YouthCenter] fetch 실패 sigungu={}, tag={}, status={}, attempts={}, cause={}, body={}"
+                        + " — 저장을 건너뛰고 기존 데이터를 보존한다",
+                        code.value(), tag, status, attempt, describeFailure(e), responseBodySnippet(e));
                 return SupportPolicyCollection.notCollected();
 
             } catch (RuntimeException e) {
@@ -153,8 +168,9 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
                     }
                     continue;
                 }
-                log.warn("[YouthCenter] fetch 실패 sigungu={}, tag={}, attempts={}"
-                        + " — 저장을 건너뛰고 기존 데이터를 보존한다", code.value(), tag, attempt, e);
+                log.warn("[YouthCenter] fetch 실패 sigungu={}, tag={}, attempts={}, cause={}"
+                        + " — 저장을 건너뛰고 기존 데이터를 보존한다",
+                        code.value(), tag, attempt, describeFailure(e));
                 return SupportPolicyCollection.notCollected();
             }
         }
@@ -269,6 +285,58 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     }
 
     // ------------------------------------------------------------------ 보조
+
+    /**
+     * 실패 원인을 키 없이 한 줄로 요약한다: {@code 예외 클래스: 메시지 / cause=근본 원인 클래스[: 메시지]}.
+     *
+     * <p>스택 트레이스는 남기지 않는다(클래스 주석 "비밀값" 참고). 메시지는 {@link #sanitize} 를 거친다.
+     * 최상위 메시지가 근본 원인 메시지를 이미 담고 있으면(WebClient 예외가 그렇다) 원인 쪽은 클래스만 남긴다.
+     */
+    String describeFailure(Throwable e) {
+        Throwable root = e;
+        // cause 가 서로를 가리키는 순환이어도 멈추도록 깊이를 제한한다.
+        for (int depth = 0; depth < 10 && root.getCause() != null && root.getCause() != root; depth++) {
+            root = root.getCause();
+        }
+        String topMessage = e.getMessage();
+        String summary = e.getClass().getSimpleName() + ": " + sanitize(topMessage, MAX_LOG_TEXT_LENGTH);
+        if (root != e) {
+            String rootMessage = root.getMessage();
+            summary += " / cause=" + root.getClass().getSimpleName();
+            boolean alreadyInTop = rootMessage != null && topMessage != null && topMessage.contains(rootMessage);
+            if (rootMessage != null && !alreadyInTop) {
+                summary += ": " + sanitize(rootMessage, MAX_LOG_TEXT_LENGTH);
+            }
+        }
+        return summary;
+    }
+
+    /** 오류 응답 본문 앞부분. 서버가 준 텍스트라 {@link #sanitize} 를 거친다. 본문이 없으면 {@code -}. */
+    String responseBodySnippet(WebClientResponseException e) {
+        String body = e.getResponseBodyAsString(StandardCharsets.UTF_8);
+        return body.isBlank() ? "-" : sanitize(body, MAX_BODY_SNIPPET_LENGTH);
+    }
+
+    /**
+     * 로그에 넣을 외부 텍스트를 정리한다.
+     * <ol>
+     *   <li>{@code apiKeyNm=값} 과, 형태와 무관하게 설정된 키 값 자체를 가린다.</li>
+     *   <li>개행·연속 공백을 공백 하나로 바꿔 로그가 한 줄로 남게 한다.</li>
+     *   <li>{@code maxLength} 를 넘으면 자른다 — 가린 <b>뒤에</b> 자르므로 키 일부가 남지 않는다.</li>
+     * </ol>
+     */
+    String sanitize(String text, int maxLength) {
+        if (text == null) {
+            return null;
+        }
+        String masked = API_KEY_IN_QUERY.matcher(text).replaceAll(PARAM_API_KEY + "=***");
+        String key = apiKey();
+        if (!key.isEmpty()) {
+            masked = masked.replace(key, "***");
+        }
+        String oneLine = WHITESPACE.matcher(masked).replaceAll(" ").trim();
+        return oneLine.length() <= maxLength ? oneLine : oneLine.substring(0, maxLength) + "…";
+    }
 
     private String path() {
         String value = properties.getPath();

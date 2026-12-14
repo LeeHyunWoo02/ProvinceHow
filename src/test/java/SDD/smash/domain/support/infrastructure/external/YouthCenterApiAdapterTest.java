@@ -10,6 +10,9 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -34,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 실제 외부 API 를 호출하지 않는다. {@code ExchangeFunction} 으로 응답을 합성한다
  * (새 테스트 의존성 없이 {@code spring-boot-starter-test} 안에서 해결된다).
  */
+@ExtendWith(OutputCaptureExtension.class)
 class YouthCenterApiAdapterTest {
 
     private static final String BASE_URL = "http://localhost";
@@ -323,5 +327,74 @@ class YouthCenterApiAdapterTest {
         // then — 첫 호출은 즉시, 두 번째 호출이 간격만큼 기다린다
         assertThat(elapsed).isGreaterThanOrEqualTo(intervalMs);
         assertThat(requestedUris).hasSize(2);
+    }
+
+    // ------------------------------------------------------------------ 비밀값
+
+    @Test
+    @DisplayName("실패 요약에서 쿼리 형태의 키와, 형태와 무관한 키 값 자체를 모두 가린다")
+    void masksApiKeyInFailureSummary() {
+        // given
+        RuntimeException e = new RuntimeException(
+                "Body from GET http://localhost/getPlcy?apiKeyNm=" + API_KEY + "&pageNum=1",
+                new IllegalStateException("key was " + API_KEY));
+
+        // when
+        String summary = adapter(1).describeFailure(e);
+
+        // then
+        assertThat(summary)
+                .doesNotContain(API_KEY)
+                .contains("RuntimeException: Body from GET http://localhost/getPlcy?apiKeyNm=***&pageNum=1")
+                .contains("cause=IllegalStateException: key was ***");
+    }
+
+    @Test
+    @DisplayName("실패 요약은 개행 없이 한 줄이고, 지나치게 긴 메시지는 자른다")
+    void keepsFailureSummaryOnOneBoundedLine() {
+        // given
+        RuntimeException e = new RuntimeException("첫 줄\n둘째 줄\r\n" + "가".repeat(1_000));
+
+        // when
+        String summary = adapter(1).describeFailure(e);
+
+        // then
+        assertThat(summary)
+                .doesNotContain("\n").doesNotContain("\r")
+                .startsWith("RuntimeException: 첫 줄 둘째 줄 ")
+                .endsWith("…");
+        assertThat(summary.length()).isLessThan(400);
+    }
+
+    @Test
+    @DisplayName("최상위 메시지가 원인 메시지를 이미 담고 있으면 원인은 클래스만 남긴다")
+    void doesNotRepeatCauseMessageAlreadyInTopMessage() {
+        // given
+        RuntimeException e = new RuntimeException(
+                "200 OK from GET http://localhost/getPlcy, but response failed with cause: limit exceeded",
+                new IllegalStateException("limit exceeded"));
+
+        // when
+        String summary = adapter(1).describeFailure(e);
+
+        // then
+        assertThat(summary).endsWith(" / cause=IllegalStateException");
+    }
+
+    @Test
+    @DisplayName("최종 실패한 오류 응답의 본문 앞부분을 로그에 남긴다 — 403 의 키 만료(e001)를 구분하기 위해")
+    void logsErrorResponseBodyOnFinalFailure(CapturedOutput output) {
+        // given
+        enqueue(HttpStatus.FORBIDDEN, "{\"errorCode\":\"e001\",\n\"errorMsg\":\"invalid api key.\"}");
+
+        // when
+        SupportPolicyCollection collection = adapter(1).fetch(JONGNO, SupportTag.HOUSING_SUPPORT);
+
+        // then
+        assertThat(collection.collected()).isFalse();
+        assertThat(output)
+                .contains("status=403")
+                .contains("body={\"errorCode\":\"e001\", \"errorMsg\":\"invalid api key.\"}")
+                .doesNotContain(API_KEY);
     }
 }
