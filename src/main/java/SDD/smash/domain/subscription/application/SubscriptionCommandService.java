@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -104,5 +105,28 @@ public class SubscriptionCommandService {
     @Transactional(transactionManager = "dataTransactionManager")
     public int deleteExpiredPending(Instant now) {
         return subscriptionRepository.deleteExpiredPending(now);
+    }
+
+    @Transactional(transactionManager = "dataTransactionManager", readOnly = true)
+    public List<Subscription> findAllConfirmed() {
+        return subscriptionRepository.findAllConfirmed();
+    }
+
+    /**
+     * 알림 메일을 보낸 구독의 기준 시각을 {@code until} 로 옮긴다. 한 번에 구독 하나만 바꾼다.
+     *
+     * <p>잠금을 잡고 다시 읽는다. 그사이 수신 거부로 지워졌으면 아무것도 하지 않는다 — 읽어 둔 값으로
+     * 저장하면 지워진 구독이 되살아난다.
+     */
+    @Transactional(transactionManager = "dataTransactionManager")
+    public void markNotified(SubscriptionId id, Instant until) {
+        subscriptionRepository.findForChangeBy(id)
+                .filter(Subscription::isConfirmed)
+                .ifPresent(subscription -> {
+                    Subscription notified = subscription.notified(until);
+                    if (notified != subscription) {
+                        subscriptionRepository.update(notified);
+                    }
+                });
     }
 }

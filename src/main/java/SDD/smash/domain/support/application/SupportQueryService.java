@@ -2,18 +2,27 @@ package SDD.smash.domain.support.application;
 
 import SDD.smash.domain.address.application.AddressQueryService;
 import SDD.smash.global.domain.model.SigunguCode;
+import SDD.smash.domain.support.application.dto.NewSupportPolicyView;
 import SDD.smash.domain.support.application.dto.SupportPolicyView;
 import SDD.smash.domain.support.application.dto.SupportTagView;
+import SDD.smash.domain.support.domain.model.SupportPolicy;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
+import SDD.smash.domain.support.domain.port.SupportPolicyFirstSeenRepository;
 import SDD.smash.domain.support.domain.port.SupportPolicyRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * 지원정책 조회 유스케이스. {@code recommendation} 이 support 를 호출하는 통로다.
+ * 지원정책 조회 유스케이스. {@code recommendation} 과 {@code subscription} 이 support 를 호출하는 통로다.
  *
  * <p>RDB 가 없는 컨텍스트라 {@code @Transactional} 이 없다. 정본은 Redis 이며
  * {@code SupportPolicyRepository} 포트 뒤에 있다(redis-conventions §2.2).
@@ -24,6 +33,7 @@ public class SupportQueryService {
 
     private final AddressQueryService addressQueryService;
     private final SupportPolicyRepository supportPolicyRepository;
+    private final SupportPolicyFirstSeenRepository supportPolicyFirstSeenRepository;
 
     /**
      * As-Is 는 "어느 태그에도 데이터가 없으면 null"을 구분했다. 정본 저장소 포트의
@@ -65,6 +75,34 @@ public class SupportQueryService {
             result.add(new SupportTagView(tag.name(), tag.getValue()));
         }
         return result;
+    }
+
+    /**
+     * 이 시군구에서 {@code after} 초과 {@code until} 이하에 <b>처음 수집된</b> 정책. 구독 알림이 쓴다.
+     *
+     * <p>여러 태그에 같이 실린 정책은 한 번만 담는다. 기준선(첫 수집 기록을 시작하기 전부터 있던 정책)은
+     * 담기지 않는다. 기록은 남았지만 지금 정책 목록에서 빠진 정책은 내용을 알 수 없어 담지 않는다.
+     *
+     * <p>시군구 존재 여부를 확인하지 않는다. 호출자가 이미 검증된 코드로 부른다(구독 신청 때 검증한다).
+     */
+    public List<NewSupportPolicyView> getNewPolicies(SigunguCode sigunguCode, Instant after, Instant until) {
+        Set<SupportPolicyNo> newPolicyNos = new HashSet<>();
+        for (SupportTag tag : SupportTag.values()) {
+            newPolicyNos.addAll(supportPolicyFirstSeenRepository.findFirstSeenBetween(sigunguCode, tag, after, until));
+        }
+        if (newPolicyNos.isEmpty()) {
+            return List.of();
+        }
+
+        Map<SupportPolicyNo, NewSupportPolicyView> found = new LinkedHashMap<>();
+        for (SupportTag tag : SupportTag.values()) {
+            for (SupportPolicy policy : supportPolicyRepository.findBy(sigunguCode, tag)) {
+                if (policy.policyNo() != null && newPolicyNos.contains(policy.policyNo())) {
+                    found.putIfAbsent(policy.policyNo(), NewSupportPolicyView.from(policy));
+                }
+            }
+        }
+        return List.copyOf(found.values());
     }
 
     /**

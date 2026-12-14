@@ -1,6 +1,7 @@
 package SDD.smash.domain.subscription.infrastructure.mail;
 
 import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
+import SDD.smash.domain.subscription.domain.model.NewPolicyMail;
 import SDD.smash.domain.subscription.domain.port.SubscriptionMailSender;
 import SDD.smash.domain.subscription.infrastructure.token.HmacUnsubscribeSigner;
 import SDD.smash.global.exception.DomainException;
@@ -52,16 +53,30 @@ public class SubscriptionMailSenderAdapter implements SubscriptionMailSender {
 
     @Override
     public void ensureAvailable() {
-        if (!missingSettings().isEmpty()) {
+        if (!isAvailable()) {
             mailMetrics.skipped(SubscriptionMailComposer.TYPE_CONFIRMATION);
             throw new DomainException(ErrorCode.SUBSCRIPTION_MAIL_UNAVAILABLE, "지금은 구독 신청을 받을 수 없습니다.");
         }
     }
 
     @Override
+    public boolean isAvailable() {
+        return missingSettings().isEmpty();
+    }
+
+    @Override
     public void sendConfirmation(ConfirmationMail mail) {
         ensureAvailable();
         smtpMailClient.send(composer.confirmation(mail));
+    }
+
+    @Override
+    public void sendNewPolicies(NewPolicyMail mail) {
+        if (!isAvailable()) {
+            mailMetrics.skipped(SubscriptionMailComposer.TYPE_NEW_POLICY);
+            throw new DomainException(ErrorCode.SUBSCRIPTION_MAIL_UNAVAILABLE, "지금은 메일을 보낼 수 없습니다.");
+        }
+        smtpMailClient.send(composer.newPolicies(mail));
     }
 
     /** 값이 아니라 설정 이름만 돌려준다(로그용). */

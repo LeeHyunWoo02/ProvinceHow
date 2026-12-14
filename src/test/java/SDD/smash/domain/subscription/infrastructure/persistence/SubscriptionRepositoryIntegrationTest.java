@@ -191,7 +191,51 @@ class SubscriptionRepositoryIntegrationTest extends IntegrationTestSupport {
 
         assertThat(columns).extracting(String::toLowerCase).containsExactlyInAnyOrder(
                 "id", "email", "sigungu_code", "status", "requested_at", "confirmed_at",
-                "confirm_token_hash", "confirm_expires_at", "last_mail_sent_at", "confirm_mail_count");
+                "confirm_token_hash", "confirm_expires_at", "last_mail_sent_at", "confirm_mail_count",
+                "notified_until");
+    }
+
+    @Test
+    @DisplayName("확정된 구독 전체를 이메일 순으로 모아 준다 - 미확정은 빠진다")
+    void listsAllConfirmedOrderedByEmail() {
+        commandService.prepareConfirmation(EmailAddress.of("zoe@example.com"), ANDONG, hash('a'), NOW, POLICY);
+        commandService.prepareConfirmation(EMAIL, JEONJU, hash('b'), NOW, POLICY);
+        commandService.prepareConfirmation(EMAIL, ANDONG, hash('c'), NOW, POLICY);
+        commandService.prepareConfirmation(EmailAddress.of("pending@example.com"), ANDONG, hash('d'), NOW, POLICY);
+        commandService.confirm(hash('a'), NOW);
+        commandService.confirm(hash('b'), NOW);
+        commandService.confirm(hash('c'), NOW);
+
+        assertThat(commandService.findAllConfirmed())
+                .extracting(subscription -> subscription.email().value() + "/" + subscription.sigunguCode().value())
+                .containsExactly("user@example.com/52110", "user@example.com/47170", "zoe@example.com/47170");
+    }
+
+    @Test
+    @DisplayName("알림을 보내면 알림 기준 시각이 저장되고, 뒤로 가는 기록은 무시된다")
+    void storesNotificationCursor() {
+        commandService.prepareConfirmation(EMAIL, ANDONG, hash('a'), NOW, POLICY);
+        Subscription confirmed = commandService.confirm(hash('a'), NOW).orElseThrow();
+        Instant sentAt = NOW.plus(Duration.ofDays(1));
+
+        commandService.markNotified(confirmed.id(), sentAt);
+        commandService.markNotified(confirmed.id(), sentAt.minusSeconds(60));
+
+        Subscription stored = repository.findBy(confirmed.id()).orElseThrow();
+        assertThat(stored.notifiedUntil()).isEqualTo(sentAt);
+        assertThat(stored.newPoliciesSince()).isEqualTo(sentAt);
+    }
+
+    @Test
+    @DisplayName("알림 직전에 수신 거부된 구독은 알림 기록 때문에 되살아나지 않는다")
+    void markNotifiedDoesNotResurrectDeletedSubscription() {
+        commandService.prepareConfirmation(EMAIL, ANDONG, hash('a'), NOW, POLICY);
+        Subscription confirmed = commandService.confirm(hash('a'), NOW).orElseThrow();
+        commandService.delete(confirmed.id());
+
+        commandService.markNotified(confirmed.id(), NOW.plusSeconds(60));
+
+        assertThat(rowCount()).isZero();
     }
 
     @Test

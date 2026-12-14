@@ -6,6 +6,7 @@ import SDD.smash.global.metrics.ExternalApiMetrics;
 import SDD.smash.global.util.RetryBackoff;
 import SDD.smash.domain.support.domain.model.SupportPolicy;
 import SDD.smash.domain.support.domain.model.SupportPolicyCollection;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
 import SDD.smash.domain.support.domain.port.SupportPolicyProvider;
 import lombok.extern.slf4j.Slf4j;
@@ -229,7 +230,8 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
             return SupportPolicyCollection.notCollected();
         }
         return SupportPolicyCollection.of(response.getResult().getYouthPolicyList().stream()
-                .map(p -> new SupportPolicy(p.getPlcyNm(), p.getAplyUrlAddr(), p.getPlcyKywdNm()))
+                .map(p -> new SupportPolicy(SupportPolicyNo.ofNullable(p.getPlcyNo()).orElse(null),
+                        p.getPlcyNm(), p.getAplyUrlAddr(), p.getPlcyKywdNm()))
                 .toList());
     }
 

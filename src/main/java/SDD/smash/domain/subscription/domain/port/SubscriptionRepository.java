@@ -43,4 +43,7 @@ public interface SubscriptionRepository {
 
     /** 해당 지역의 확정된 구독. 미확정 신청은 포함하지 않는다. */
     List<Subscription> findConfirmedBy(SigunguCode sigunguCode);
+
+    /** 모든 지역의 확정된 구독. 미확정 신청은 포함하지 않는다. */
+    List<Subscription> findAllConfirmed();
 }

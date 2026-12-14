@@ -2,6 +2,7 @@ package SDD.smash.domain.support.infrastructure.cache;
 
 import SDD.smash.global.domain.model.SigunguCode;
 import SDD.smash.domain.support.domain.model.SupportPolicy;
+import SDD.smash.domain.support.domain.model.SupportPolicyNo;
 import SDD.smash.domain.support.domain.model.SupportTag;
 import SDD.smash.domain.support.domain.port.SupportPolicyRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -131,11 +132,14 @@ public class SupportPolicyRedisAdapter implements SupportPolicyRepository {
         return listKey(code, tag) + ":count";
     }
 
+    /** 정책 번호를 저장하기 전의 페이로드는 번호 없이({@code null}) 복원한다. */
     private SupportPolicy toDomain(SupportPolicyPayload payload) {
-        return new SupportPolicy(payload.getName(), payload.getApplyUrl(), payload.getKeyword());
+        return new SupportPolicy(SupportPolicyNo.ofNullable(payload.getPolicyNo()).orElse(null),
+                payload.getName(), payload.getApplyUrl(), payload.getKeyword());
     }
 
     private SupportPolicyPayload toPayload(SupportPolicy policy) {
-        return new SupportPolicyPayload(policy.name(), policy.applyUrl(), policy.keyword());
+        return new SupportPolicyPayload(policy.policyNo() == null ? null : policy.policyNo().value(),
+                policy.name(), policy.applyUrl(), policy.keyword());
     }
 }
