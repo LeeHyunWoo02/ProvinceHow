@@ -9,15 +9,15 @@ import SDD.smash.domain.support.domain.model.SupportPolicyCollection;
 import SDD.smash.domain.support.domain.model.SupportTag;
 import SDD.smash.domain.support.domain.port.SupportPolicyProvider;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
-import org.springframework.web.reactive.function.client.WebClientResponseException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.regex.Pattern;
 
 /**
@@ -46,10 +46,11 @@ import java.util.regex.Pattern;
  * <h2>비밀값</h2>
  * URL 을 문자열로 조립하지 않고 {@code uriBuilder.queryParam(...)} 에 맡긴다(한글 태그 인코딩).
  * <b>어떤 로그에도 조립된 URL 을 남기지 않는다</b> — {@code apiKeyNm} 이 쿼리에 들어가기 때문이다.
- * 그래서 <b>예외 객체를 로거에 넘기지 않는다.</b> 예외 메시지는 쿼리를 뺀 URI 만 담지만, WebClient 가
- * 붙이는 checkpoint({@code "Body from GET <전체 URL>"} 같은 suppressed 예외)에는 키가 든 전체 URL 이
- * 들어가 스택 트레이스로 그대로 찍힌다(응답 크기 초과 실패에서 실제로 키가 로그에 남았다).
- * 실패 로그에는 {@link #describeFailure(Throwable)} 의 한 줄 요약만 남긴다.
+ * 실패 로그에는 예외 객체 대신 {@link #describeFailure(Throwable)} 의 한 줄 요약만 남긴다.
+ * {@code RestClient} 예외 메시지는 쿼리를 뺀 URL 만 담아(403·깨진 JSON·읽기 타임아웃·연결 거부로 확인)
+ * 지금은 키가 실리지 않는다. 그래도 요약을 고집하는 이유: 클라이언트를 바꾸면 이 성질이 깨질 수 있고
+ * (WebClient 시절에는 checkpoint 에 전체 URL 이 실려 실제로 키가 로그에 남았다), 서버가 준 텍스트가
+ * 메시지에 섞이므로 키 마스킹·한 줄 정리·길이 제한을 거쳐야 한다.
  *
  * <p>외부 API 어휘({@code zipCd}, {@code plcyKywdNm}, {@code apiKeyNm})는 이 클래스 밖으로 나가지 않는다.
  */
@@ -76,7 +77,7 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     /** 오류 응답 본문을 로그에 남기는 최대 길이. 오류 코드·메시지를 읽기에 충분한 앞부분만 남긴다. */
     private static final int MAX_BODY_SNIPPET_LENGTH = 200;
 
-    private final WebClient webClient;
+    private final RestClient restClient;
     private final YouthCenterProperties properties;
 
     /** 호출 성공/실패 계측. 수집 실패는 기존 데이터를 보존하며 조용히 지나가므로 지표가 필요하다. */
@@ -85,7 +86,6 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     /** 메트릭의 api 태그 값. 수집원 단위다. */
     private static final String API_NAME = "youthcenter";
 
-    private final Duration requestTimeout;
     private final int maxAttempts;
     private final long retryDelayMs;
     private final double retryBackoffMultiplier;
@@ -95,10 +95,13 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     private final Object intervalLock = new Object();
     private long nextAllowedAtMillis;
 
+    /**
+     * 타임아웃({@code request-timeout-ms})은 여기서 받지 않는다. {@code RestClient} 에서는 요청 팩토리가
+     * 정하므로 {@link YouthCenterHttpClientConfig} 가 읽는다.
+     */
     public YouthCenterApiAdapter(
-            WebClient webClient,
+            @Qualifier(YouthCenterHttpClientConfig.YOUTH_CENTER_REST_CLIENT) RestClient restClient,
             YouthCenterProperties properties,
-            @Value("${apis.youthcenter.request-timeout-ms:10000}") long requestTimeoutMs,
             @Value("${apis.youthcenter.max-attempts:3}") int maxAttempts,
             @Value("${apis.youthcenter.retry-delay-ms:1000}") long retryDelayMs,
             @Value("${apis.youthcenter.retry-backoff-multiplier:2}") double retryBackoffMultiplier,
@@ -106,10 +109,9 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
             @Value("${apis.youthcenter.request-interval-ms:1000}") long requestIntervalMs,
             ExternalApiMetrics externalApiMetrics) {
 
-        this.webClient = webClient;
+        this.restClient = restClient;
         this.properties = properties;
         this.externalApiMetrics = externalApiMetrics;
-        this.requestTimeout = Duration.ofMillis(Math.max(1_000L, requestTimeoutMs));
         this.maxAttempts = Math.max(1, maxAttempts);
         this.retryDelayMs = Math.max(0, retryDelayMs);
         // 1 미만이면 지연이 줄어들어 백오프가 아니게 된다. 설정 실수를 여기서 흡수한다.
@@ -138,10 +140,10 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
             try {
                 return toCollection(request(code, tag), code, tag);
 
-            } catch (WebClientResponseException e) {
+            } catch (RestClientResponseException e) {
                 int status = e.getStatusCode().value();
                 if (attempt < maxAttempts && isRetryable(status)) {
-                    long wait = RetryBackoff.retryAfterMillis(e.getHeaders().getFirst(HttpHeaders.RETRY_AFTER))
+                    long wait = RetryBackoff.retryAfterMillis(retryAfterHeader(e))
                             .map(value -> Math.min(value, maxRetryAfterMs))
                             .orElseGet(() -> backoffDelayMs(attempt));
                     log.debug("[YouthCenter] 재시도 sigungu={}, tag={}, status={}, attempt={}/{}, wait={}ms",
@@ -154,11 +156,11 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
                 // 403 은 호출 과다와 키 만료(e001 "invalid api key")가 같은 상태로 온다. 본문으로만 구분된다.
                 log.warn("[YouthCenter] fetch 실패 sigungu={}, tag={}, status={}, attempts={}, cause={}, body={}"
                         + " — 저장을 건너뛰고 기존 데이터를 보존한다",
-                        code.value(), tag, status, attempt, describeFailure(e), responseBodySnippet(e));
+                        code.value(), tag, status, attempt, describeStatus(e), responseBodySnippet(e));
                 return SupportPolicyCollection.notCollected();
 
             } catch (RuntimeException e) {
-                // 타임아웃·연결 실패가 여기로 온다(block() 이 감싼 예외 포함).
+                // 타임아웃·연결 실패(ResourceAccessException)와 응답 해석 실패(RestClientException)가 여기로 온다.
                 if (attempt < maxAttempts) {
                     long wait = backoffDelayMs(attempt);
                     log.debug("[YouthCenter] 재시도 sigungu={}, tag={}, attempt={}/{}, wait={}ms, cause={}",
@@ -195,7 +197,7 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
     }
 
     private YouthCenterApiResponse doRequest(SigunguCode code, SupportTag tag) {
-        return webClient.get()
+        return restClient.get()
                 .uri(uriBuilder -> uriBuilder
                         .path(path())
                         .queryParam(PARAM_API_KEY, apiKey())
@@ -205,11 +207,10 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
                         .queryParam(PARAM_ZIP_CODE, code.value())
                         .queryParam(PARAM_KEYWORD, tag.getValue())
                         .build())
+                // RestClient 는 RestTemplate 과 달리 Accept 를 자동으로 채우지 않는다.
                 .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
                 .retrieve()
-                .bodyToMono(YouthCenterApiResponse.class)
-                .timeout(requestTimeout)
-                .block();
+                .body(YouthCenterApiResponse.class);
     }
 
     /**
@@ -290,7 +291,7 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
      * 실패 원인을 키 없이 한 줄로 요약한다: {@code 예외 클래스: 메시지 / cause=근본 원인 클래스[: 메시지]}.
      *
      * <p>스택 트레이스는 남기지 않는다(클래스 주석 "비밀값" 참고). 메시지는 {@link #sanitize} 를 거친다.
-     * 최상위 메시지가 근본 원인 메시지를 이미 담고 있으면(WebClient 예외가 그렇다) 원인 쪽은 클래스만 남긴다.
+     * 최상위 메시지가 근본 원인 메시지를 이미 담고 있으면 원인 쪽은 클래스만 남긴다.
      */
     String describeFailure(Throwable e) {
         Throwable root = e;
@@ -311,10 +312,27 @@ public class YouthCenterApiAdapter implements SupportPolicyProvider {
         return summary;
     }
 
+    /**
+     * 오류 응답의 상태 요약: {@code 예외 클래스: 상태 코드 상태 문구}.
+     *
+     * <p>{@code RestClientResponseException} 의 메시지에는 응답 본문이 통째로 들어 있다. 본문은
+     * {@link #responseBodySnippet} 이 {@code body=} 로 따로 남기므로 여기서는 상태만 쓴다(같은 본문이
+     * 로그 한 줄에 두 번 찍히지 않게).
+     */
+    String describeStatus(RestClientResponseException e) {
+        return e.getClass().getSimpleName() + ": " + e.getStatusCode().value() + " "
+                + sanitize(e.getStatusText(), MAX_LOG_TEXT_LENGTH);
+    }
+
     /** 오류 응답 본문 앞부분. 서버가 준 텍스트라 {@link #sanitize} 를 거친다. 본문이 없으면 {@code -}. */
-    String responseBodySnippet(WebClientResponseException e) {
+    String responseBodySnippet(RestClientResponseException e) {
         String body = e.getResponseBodyAsString(StandardCharsets.UTF_8);
         return body.isBlank() ? "-" : sanitize(body, MAX_BODY_SNIPPET_LENGTH);
+    }
+
+    private static String retryAfterHeader(RestClientResponseException e) {
+        HttpHeaders headers = e.getResponseHeaders();
+        return headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
     }
 
     /**
