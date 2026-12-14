@@ -64,7 +64,7 @@ class SubscriptionWithoutMailIntegrationTest extends IntegrationTestSupport {
     void subscribeAnswers503AndStoresNothing() throws Exception {
         mockMvc.perform(post("/api/subscriptions")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"nomail@example.com\",\"sigunguCode\":\"47170\"}"))
+                        .content("{\"email\":\"nomail@example.com\",\"sigunguCode\":\"47170\",\"privacyConsent\":true}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("SUBSCRIPTION_MAIL_UNAVAILABLE"));
 

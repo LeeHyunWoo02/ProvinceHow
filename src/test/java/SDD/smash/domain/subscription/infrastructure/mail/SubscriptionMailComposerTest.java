@@ -51,7 +51,8 @@ class SubscriptionMailComposerTest {
 
         String confirmUrl = "https://api.example.com/api/subscriptions/confirm?token=" + CONFIRM_TOKEN;
         String unsubscribeUrl = "https://api.example.com/api/subscriptions/unsubscribe?token=12." + SIGNATURE;
-        assertThat(outgoing.text()).contains(confirmUrl).contains(unsubscribeUrl);
+        assertThat(outgoing.text()).contains(confirmUrl).contains(unsubscribeUrl)
+                .contains("개인정보 처리방침: https://api.example.com/api/subscriptions/privacy");
         assertThat(outgoing.unsubscribeUrl()).isEqualTo(unsubscribeUrl);
     }
 
@@ -90,7 +91,8 @@ class SubscriptionMailComposerTest {
                 .contains("- 청년 전세 대출\n")
                 .doesNotContain("신청:  ")
                 .contains("수신 거부")
-                .contains(unsubscribeUrl);
+                .contains(unsubscribeUrl)
+                .contains("개인정보 처리방침: https://api.example.com/api/subscriptions/privacy");
         assertThat(outgoing.unsubscribeUrl()).isEqualTo(unsubscribeUrl);
     }
 

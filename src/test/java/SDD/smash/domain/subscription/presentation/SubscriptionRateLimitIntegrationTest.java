@@ -315,7 +315,7 @@ class SubscriptionRateLimitIntegrationTest extends IntegrationTestSupport {
     }
 
     private String body(String email) {
-        return "{\"email\":\"" + email + "\",\"sigunguCode\":\"47170\"}";
+        return "{\"email\":\"" + email + "\",\"sigunguCode\":\"47170\",\"privacyConsent\":true}";
     }
 
     private List<String> emails() {

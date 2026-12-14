@@ -208,10 +208,47 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         mockMvc.perform(post("/api/subscriptions")
                         .header("Origin", "https://evil.example")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"user@example.com\",\"sigunguCode\":\"47170\"}"))
+                        .content("{\"email\":\"user@example.com\",\"sigunguCode\":\"47170\",\"privacyConsent\":true}"))
                 .andExpect(status().isForbidden());
 
         assertThat(statuses()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("구독 경로의 API 와 화면은 쿠키를 설정하지 않는다(개인정보 처리방침의 '쿠키 미사용'과 맞춘다)")
+    void doesNotSetCookiesOnSubscriptionPaths() throws Exception {
+        subscribe("user@example.com")
+                .andExpect(status().isAccepted())
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        ConfirmationMail mail = sentMails(1).get(0);
+        String confirmToken = mail.confirmToken().value();
+        String unsubscribeToken = mail.unsubscribeToken().value();
+
+        mockMvc.perform(get("/api/subscriptions/privacy"))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mockMvc.perform(get("/api/subscriptions/confirm").param("token", confirmToken))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mockMvc.perform(post("/api/subscriptions/confirm").param("token", confirmToken))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mockMvc.perform(get("/api/subscriptions/unsubscribe").param("token", unsubscribeToken))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        mockMvc.perform(post("/api/subscriptions/unsubscribe").param("token", unsubscribeToken))
+                .andExpect(header().doesNotExist("Set-Cookie"));
+    }
+
+    @Test
+    @DisplayName("개인정보 동의 없이 신청하면 400 PRIVACY_CONSENT_REQUIRED 이고, 저장도 발송도 하지 않는다")
+    void rejectsSubscriptionWithoutPrivacyConsent() throws Exception {
+        mockMvc.perform(post("/api/subscriptions")
+                        .header("Origin", FRONT_ORIGIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"user@example.com\",\"sigunguCode\":\"47170\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PRIVACY_CONSENT_REQUIRED"));
+
+        assertThat(statuses()).isEmpty();
+        sentMails(0);
     }
 
     @Test
@@ -224,7 +261,7 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         return mockMvc.perform(post("/api/subscriptions")
                 .header("Origin", FRONT_ORIGIN)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"" + email + "\",\"sigunguCode\":\"47170\"}"));
+                .content("{\"email\":\"" + email + "\",\"sigunguCode\":\"47170\",\"privacyConsent\":true}"));
     }
 
     /** 지금까지 발송 포트로 넘어온 메일이 정확히 {@code expected} 통인지 확인하고 돌려준다. */

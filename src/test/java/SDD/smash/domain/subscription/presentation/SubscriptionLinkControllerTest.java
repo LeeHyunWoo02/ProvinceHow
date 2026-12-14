@@ -52,7 +52,8 @@ class SubscriptionLinkControllerTest {
                 .andExpect(content().string(containsString("경상북도 안동시")))
                 .andExpect(content().string(containsString("<form method=\"post\" action=\"confirm\">")))
                 .andExpect(content().string(containsString("name=\"token\" value=\"" + TOKEN + "\"")))
-                .andExpect(content().string(containsString("구독 확정하기")));
+                .andExpect(content().string(containsString("구독 확정하기")))
+                .andExpect(content().string(containsString("<a href=\"privacy\">개인정보 처리방침</a>")));
 
         then(subscriptionService).should(never()).confirm(any());
     }

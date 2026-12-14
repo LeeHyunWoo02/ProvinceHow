@@ -18,6 +18,7 @@ class SubscriptionMailComposer {
     static final String TYPE_NEW_POLICY = "new_policy";
     static final String CONFIRM_PATH = "/api/subscriptions/confirm";
     static final String UNSUBSCRIBE_PATH = "/api/subscriptions/unsubscribe";
+    static final String PRIVACY_PATH = "/api/subscriptions/privacy";
 
     private static final DateTimeFormatter EXPIRES_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Seoul"));
@@ -55,7 +56,10 @@ class SubscriptionMailComposer {
                 ――――――――――
                 수신 거부: 아래 링크를 열고 [수신 거부하기] 버튼을 누르면 바로 해지되고, 이메일 주소도 삭제됩니다.
                 %s
-                """.formatted(mail.regionName(), confirmUrl, EXPIRES_FORMAT.format(mail.expiresAt()), unsubscribeUrl);
+
+                개인정보 처리방침: %s
+                """.formatted(mail.regionName(), confirmUrl, EXPIRES_FORMAT.format(mail.expiresAt()), unsubscribeUrl,
+                privacyUrl());
 
         return new OutgoingMail(TYPE_CONFIRMATION, mail.to(), subject, text, unsubscribeUrl);
     }
@@ -103,6 +107,7 @@ class SubscriptionMailComposer {
                         .append(unsubscribeUrl(region.unsubscribeToken().value())).append('\n');
             }
         }
+        text.append("\n개인정보 처리방침: ").append(privacyUrl()).append('\n');
 
         String headerUrl = singleRegion ? unsubscribeUrl(regions.get(0).unsubscribeToken().value()) : null;
         return new OutgoingMail(TYPE_NEW_POLICY, mail.to(), subject, text.toString(), headerUrl);
@@ -114,5 +119,9 @@ class SubscriptionMailComposer {
 
     private String unsubscribeUrl(String token) {
         return baseUrl + UNSUBSCRIBE_PATH + "?token=" + token;
+    }
+
+    private String privacyUrl() {
+        return baseUrl + PRIVACY_PATH;
     }
 }
