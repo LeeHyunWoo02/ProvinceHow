@@ -30,6 +30,8 @@ final class ErrorCodeHttpMapper {
         STATUS.put(ErrorCode.SCORE_OUT_OF_RANGE, HttpStatus.BAD_REQUEST);
 
         STATUS.put(ErrorCode.EMAIL_NOT_VALID, HttpStatus.BAD_REQUEST);
+        // 구독 신청에 개인정보 수집·이용 동의가 없다. 프론트는 동의 체크를 안내한다.
+        STATUS.put(ErrorCode.PRIVACY_CONSENT_REQUIRED, HttpStatus.BAD_REQUEST);
         STATUS.put(ErrorCode.SUBSCRIPTION_LINK_INVALID, HttpStatus.NOT_FOUND);
         // 확인 메일이 나가지 못했다(메일 서버 쪽 실패). 프론트는 "잠시 후 다시 시도"를 안내한다.
         STATUS.put(ErrorCode.SUBSCRIPTION_MAIL_SEND_FAILED, HttpStatus.BAD_GATEWAY);

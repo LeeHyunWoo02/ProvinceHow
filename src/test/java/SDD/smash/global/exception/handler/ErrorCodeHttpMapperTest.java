@@ -14,4 +14,10 @@ class ErrorCodeHttpMapperTest {
     void mapsSubscriptionRateLimitToTooManyRequests() {
         assertThat(ErrorCodeHttpMapper.of(ErrorCode.SUBSCRIPTION_RATE_LIMITED)).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
     }
+
+    @Test
+    @DisplayName("구독 신청에 개인정보 동의가 없으면 400 으로 매핑된다")
+    void mapsMissingPrivacyConsentToBadRequest() {
+        assertThat(ErrorCodeHttpMapper.of(ErrorCode.PRIVACY_CONSENT_REQUIRED)).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
 }

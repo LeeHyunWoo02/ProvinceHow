@@ -5,6 +5,7 @@ import SDD.smash.domain.subscription.application.dto.LinkState;
 import SDD.smash.domain.subscription.application.dto.SubscriptionLinkView;
 import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
 import SDD.smash.domain.subscription.domain.model.EmailAddress;
+import SDD.smash.domain.subscription.domain.model.PrivacyConsent;
 import SDD.smash.domain.subscription.domain.model.Subscription;
 import SDD.smash.domain.subscription.domain.model.SubscriptionToken;
 import SDD.smash.domain.subscription.domain.model.TokenHash;
@@ -23,6 +24,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -79,8 +81,12 @@ public class SubscriptionService {
      *
      * <p>이미 확정된 주소, 재발송 간격 안의 재신청 등은 메일을 보내지 않고 조용히 끝난다.
      * 메일을 보낼 수 없거나 발송에 실패하면 {@code DomainException} 을 던진다.
+     *
+     * @param consent 개인정보 수집·이용 동의. 동의했을 때만 만들어지는 값이라, 이 인자를 요구하는 것으로
+     *                동의 없는 신청을 막는다(저장하지는 않는다)
      */
-    public void subscribe(EmailAddress email, SigunguCode sigunguCode) {
+    public void subscribe(EmailAddress email, SigunguCode sigunguCode, PrivacyConsent consent) {
+        Objects.requireNonNull(consent, "구독 신청에는 개인정보 수집·이용 동의가 필요하다");
         addressQueryService.checkSigunguExistsOrThrow(sigunguCode);
         // 보낼 수 없는 상태면 이메일을 저장하지 않고 바로 알린다.
         subscriptionMailSender.ensureAvailable();

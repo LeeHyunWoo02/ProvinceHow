@@ -8,6 +8,10 @@ final class SubscriptionPages {
 
     private static final String INVALID_TITLE = "유효하지 않은 링크입니다";
 
+    /** 개인정보 처리방침 링크. 확정 화면은 {@code /api/subscriptions/confirm} 이라 상대 경로로 가리킨다. */
+    private static final String PRIVACY_NOTE =
+            "<p class=\"note\">구독 정보는 <a href=\"privacy\">개인정보 처리방침</a>에 따라 처리됩니다.</p>\n";
+
     private SubscriptionPages() {
     }
 
@@ -15,10 +19,10 @@ final class SubscriptionPages {
         return switch (view.state()) {
             case READY -> page("구독 확정",
                     region(view) + "에 새 청년정책이 등록되면 이메일로 알려 드립니다. 아래 버튼을 누르면 구독이 완료됩니다.",
-                    form("confirm", token, "구독 확정하기"));
+                    form("confirm", token, "구독 확정하기") + PRIVACY_NOTE);
             case DONE -> page("구독이 확정되었습니다",
                     region(view) + "에 새 청년정책이 등록되면 이메일로 알려 드리겠습니다. "
-                            + "받는 메일마다 수신 거부 링크가 들어 있습니다.", "");
+                            + "받는 메일마다 수신 거부 링크가 들어 있습니다.", PRIVACY_NOTE);
             case INVALID -> page(INVALID_TITLE,
                     "링크가 만료되었거나 올바르지 않습니다. 지방어때에서 다시 구독을 신청해 주세요.", "");
         };
@@ -67,6 +71,8 @@ final class SubscriptionPages {
                 h1{font-size:20px;margin:0 0 16px}
                 p{line-height:1.6;margin:0 0 20px}
                 button{width:100%%;padding:14px;border:0;border-radius:8px;background:#2f6fed;color:#fff;font-size:16px;cursor:pointer}
+                .note{font-size:13px;color:#666;margin:16px 0 0}
+                a{color:#2f6fed}
                 </style>
                 </head>
                 <body>
