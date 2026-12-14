@@ -43,7 +43,12 @@ class PrivacyPolicyPageTest {
                 // 프론트 호스팅이 구독 신청 요청을 전달하므로 함께 공개한다
                 .contains("<tr><th>이전받는 자</th><td>Vercel Inc.</td></tr>")
                 .contains("<a href=\"mailto:privacy@vercel.com\">privacy@vercel.com</a>")
-                .contains("<tr><th>Vercel Inc.</th><td>지방어때 웹사이트 운영, 구독 신청 요청을 서비스 서버로 전달</td></tr>");
+                .contains("<tr><th>Vercel Inc.</th><td>지방어때 웹사이트 운영, 구독 신청 요청을 서비스 서버로 전달</td></tr>")
+                // 서버·DB 가 Oracle Cloud 도쿄 리전에 있으므로 보관도 국외 이전으로 공개한다
+                .contains("<tr><th>이전받는 자</th><td>Oracle Corporation (Oracle Cloud Infrastructure)</td></tr>")
+                .contains("<tr><th>이전되는 국가</th><td>일본(Oracle Cloud Infrastructure 도쿄 리전).")
+                .contains("<a href=\"https://www.oracle.com/legal/privacy/\">www.oracle.com/legal/privacy</a>")
+                .contains("서버·데이터베이스 운영: Oracle(일본)");
     }
 
     @Test

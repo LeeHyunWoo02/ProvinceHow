@@ -15,6 +15,8 @@ import org.springframework.web.util.HtmlUtils;
  *       요청을 {@code vercel.json} rewrite 로 이 서버에 전달한다). 업체나 경로를 바꾸면 해당 항목을 고친다.
  *       Brevo 의 법인명·주소·연락처는 Brevo 개인정보 처리방침(2025. 10. 1. 개정)에서 옮겼다</li>
  *   <li>전송 구간 암호화 — 프론트 rewrite 대상이 {@code https://} 라는 전제다(프론트 저장소 {@code vercel.json})</li>
+ *   <li>서버·DB 보관 — 운영 서버가 Oracle Cloud Infrastructure 도쿄 리전({@code ap-tokyo-1})에 있다
+ *       (2026-12-14 서버 메타데이터로 확인). 서버를 옮기면 국외 이전 ③ 항목을 고친다</li>
  *   <li>쿠키 — 구독 경로의 화면과 API 는 쿠키를 쓰지 않는다(통합 테스트가 확인한다)</li>
  *   <li>백업 — 운영 DB 백업을 두지 않는다는 전제로 "삭제하면 복구되지 않는다"고 쓴다(2026-12-14 운영자 확인).
  *       백업을 시작하면 파기 항목에 백업 보관 기간을 더한다</li>
@@ -88,7 +90,7 @@ final class PrivacyPolicyPage {
             <tr><th>처리 목적</th><td>구독 확인, 관심 지역 새 청년정책 알림 메일 발송, 부정 신청 방지</td></tr>
             <tr><th>보유 기간</th><td>구독 해지(수신 거부) 시까지. 확정하지 않은 신청은 24시간 후 삭제</td></tr>
             <tr><th>제3자 제공</th><td>없음</td></tr>
-            <tr><th>처리 위탁·국외 이전</th><td>메일 발송: Brevo SAS(프랑스) · 웹사이트 운영과 요청 전달: Vercel Inc.(미국)</td></tr>
+            <tr><th>처리 위탁·국외 이전</th><td>메일 발송: Brevo SAS(프랑스) · 웹사이트 운영과 요청 전달: Vercel Inc.(미국) · 서버·데이터베이스 운영: Oracle(일본)</td></tr>
             <tr><th>문의</th><td>개인정보 보호책임자 %2$s</td></tr>
             </table>
             </section>
@@ -169,11 +171,12 @@ final class PrivacyPolicyPage {
             <tr><th>수탁자</th><td>위탁 업무</td></tr>
             <tr><th>Brevo SAS</th><td>구독 확인 메일과 새 청년정책 알림 메일의 발송</td></tr>
             <tr><th>Vercel Inc.</th><td>지방어때 웹사이트 운영, 구독 신청 요청을 서비스 서버로 전달</td></tr>
+            <tr><th>Oracle Corporation</th><td>서비스 서버와 데이터베이스가 운영되는 클라우드 인프라 제공(구독 정보 보관)</td></tr>
             </table>
             <p>위탁 업무의 내용이나 수탁자가 바뀌면 이 처리방침을 통해 지체 없이 알립니다.</p>
 
             <h2>9. 개인정보의 국외 이전</h2>
-            <p>위 처리위탁 과정에서 개인정보가 국외로 이전됩니다. 이 이전은 정보주체와의 서비스 이용 계약을 이행하기 위한 처리위탁으로서,
+            <p>위 처리위탁·보관 과정에서 개인정보가 국외로 이전됩니다. 이 이전은 정보주체와의 서비스 이용 계약을 이행하기 위한 처리위탁·보관으로서,
             「개인정보 보호법」 제28조의8제1항제3호가목에 따라 같은 조 제2항의 사항을 아래와 같이 이 처리방침에 공개하고 진행합니다.</p>
             <p><strong>① 메일 발송</strong></p>
             <table>
@@ -198,6 +201,19 @@ final class PrivacyPolicyPage {
             <tr><th>보유·이용 기간</th><td>요청 전달에 필요한 기간. 접속 기록의 보관은 수탁자의 데이터 처리 계약과 보관 정책에 따릅니다.</td></tr>
             <tr><th>이전을 거부하는 방법과 효과</th><td>구독을 신청하지 않으면 이메일 주소와 관심 지역은 이전되지 않습니다.
             구독 신청은 이 웹사이트를 통해서만 받으므로, 거부하면 알림 구독을 신청할 수 없습니다.</td></tr>
+            </table>
+            <p><strong>③ 서버·데이터베이스 운영(보관)</strong></p>
+            <table>
+            <tr><th>이전받는 자</th><td>Oracle Corporation (Oracle Cloud Infrastructure)</td></tr>
+            <tr><th>이전받는 자의 연락처</th><td>개인정보 보호 책임자(Global Data Protection Officer) 문의 양식:
+            <a href="https://www.oracle.com/legal/privacy/">www.oracle.com/legal/privacy</a></td></tr>
+            <tr><th>이전되는 국가</th><td>일본(Oracle Cloud Infrastructure 도쿄 리전). 서비스 서버와 데이터베이스가 이곳에 있습니다.</td></tr>
+            <tr><th>이전되는 항목</th><td>이 방침 2.에 적은 개인정보 전부(이메일 주소, 관심 지역, 구독 신청·확정 일시, 메일 발송 기록, 신청 IP 해시값)</td></tr>
+            <tr><th>이전 시기와 방법</th><td>구독을 신청할 때 정보통신망을 통해 전송되어 저장되며, 보유 기간 동안 보관</td></tr>
+            <tr><th>이전받는 자의 이용 목적</th><td>서비스 서버와 데이터베이스를 운영하기 위한 클라우드 인프라 제공</td></tr>
+            <tr><th>보유·이용 기간</th><td>이 방침 4.의 보유 기간과 같습니다(구독 해지 시 즉시 삭제, 확정 전 신청과 신청 IP 해시값은 24시간 후 삭제).</td></tr>
+            <tr><th>이전을 거부하는 방법과 효과</th><td>구독을 신청하지 않으면 이전되지 않습니다. 서비스 서버가 이 지역에 있으므로,
+            거부하면 알림 구독을 신청할 수 없습니다.</td></tr>
             </table>
 
             <h2>10. 개인정보의 안전성 확보 조치</h2>
