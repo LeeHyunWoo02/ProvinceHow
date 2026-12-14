@@ -16,10 +16,11 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.web.reactive.function.client.ClientResponse;
-import org.springframework.web.reactive.function.client.ExchangeFunction;
-import org.springframework.web.reactive.function.client.WebClient;
-import reactor.core.publisher.Mono;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.web.client.RestClient;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -34,8 +35,9 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 실제 외부 API 를 호출하지 않는다. {@code ExchangeFunction} 으로 응답을 합성한다
- * (새 테스트 의존성 없이 {@code spring-boot-starter-test} 안에서 해결된다).
+ * 실제 외부 API 를 호출하지 않는다. {@code ClientHttpRequestFactory} 를 바꿔 끼워 응답을 합성한다
+ * ({@code spring-test} 의 {@code MockClientHttpRequest/Response}). 실제 HTTP 로 확인할 동작
+ * (큰 응답, 깨진 본문, 읽기 타임아웃, 연결 실패)은 {@code YouthCenterApiAdapterHttpTest} 에서 본다.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class YouthCenterApiAdapterTest {
@@ -59,21 +61,23 @@ class YouthCenterApiAdapterTest {
             """;
 
     private final List<URI> requestedUris = new ArrayList<>();
-    private final Deque<Supplier<ClientResponse>> responses = new ArrayDeque<>();
-    private WebClient webClient;
+    private final Deque<Supplier<ClientHttpResponse>> responses = new ArrayDeque<>();
+    private RestClient restClient;
     private YouthCenterProperties properties;
 
     @BeforeEach
     void setUp() {
-        ExchangeFunction exchange = request -> {
-            requestedUris.add(request.url());
-            Supplier<ClientResponse> next = responses.poll();
+        ClientHttpRequestFactory requestFactory = (uri, method) -> {
+            requestedUris.add(uri);
+            Supplier<ClientHttpResponse> next = responses.poll();
             if (next == null) {
-                return Mono.error(new AssertionError("예상보다 많이 호출됐다"));
+                throw new AssertionError("예상보다 많이 호출됐다");
             }
-            return Mono.just(next.get());
+            MockClientHttpRequest request = new MockClientHttpRequest(method, uri);
+            request.setResponse(next.get());
+            return request;
         };
-        webClient = WebClient.builder().baseUrl(BASE_URL).exchangeFunction(exchange).build();
+        restClient = RestClient.builder().baseUrl(BASE_URL).requestFactory(requestFactory).build();
 
         properties = new YouthCenterProperties();
         properties.setBaseUrl(BASE_URL);
@@ -87,20 +91,22 @@ class YouthCenterApiAdapterTest {
     }
 
     private YouthCenterApiAdapter adapter(int maxAttempts, long requestIntervalMs) {
-        return new YouthCenterApiAdapter(webClient, properties,
-                5_000L, maxAttempts, 0L, 2.0d, 30_000L, requestIntervalMs,
+        return new YouthCenterApiAdapter(restClient, properties,
+                maxAttempts, 0L, 2.0d, 30_000L, requestIntervalMs,
                 new ExternalApiMetrics(new SimpleMeterRegistry()));
     }
 
     private void enqueue(HttpStatus status, String body) {
-        responses.add(() -> ClientResponse.create(status)
-                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .body(body)
-                .build());
+        responses.add(() -> {
+            MockClientHttpResponse response =
+                    new MockClientHttpResponse(body.getBytes(StandardCharsets.UTF_8), status);
+            response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+            return response;
+        });
     }
 
     private void enqueueStatus(HttpStatus status) {
-        responses.add(() -> ClientResponse.create(status).build());
+        responses.add(() -> new MockClientHttpResponse(new byte[0], status));
     }
 
     // ------------------------------------------------------------------ URL 조립

@@ -30,7 +30,6 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-web'
-	implementation 'org.springframework.boot:spring-boot-starter-webflux'
 	// 관측성. actuator 가 MeterRegistry(micrometer-core)를 가져오고,
 	// registry-prometheus 는 /actuator/prometheus 노출용 런타임 의존이다.
 	// Spring Boot 3.5.7 이 micrometer 버전을 관리하므로 버전을 지정하지 않는다.
@@ -45,7 +44,6 @@ dependencies {
 	runtimeOnly 'com.mysql:mysql-connector-j'
 	annotationProcessor 'org.projectlombok:lombok'
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
-	testImplementation 'io.projectreactor:reactor-test'
 	testImplementation 'org.springframework.batch:spring-batch-test'
 	testImplementation 'org.springframework.security:spring-security-test'
 	// 버전을 지정하지 않는다. Spring Boot 3.5.7 이 Testcontainers 1.21.3 을 관리한다.
