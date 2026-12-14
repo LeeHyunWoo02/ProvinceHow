@@ -7,8 +7,9 @@ import SDD.smash.domain.subscription.domain.model.ConfirmationMail;
 import SDD.smash.domain.subscription.domain.model.EmailAddress;
 import SDD.smash.domain.subscription.domain.model.PrivacyConsent;
 import SDD.smash.domain.subscription.domain.model.Subscription;
+import SDD.smash.domain.subscription.domain.model.SubscriptionRegions;
 import SDD.smash.domain.subscription.domain.model.SubscriptionToken;
-import SDD.smash.domain.subscription.domain.model.TokenHash;
+import SDD.smash.domain.subscription.domain.model.SubscriptionTokenBundle;
 import SDD.smash.domain.subscription.domain.model.UnsubscribeToken;
 import SDD.smash.domain.subscription.domain.port.SubscriptionMailSender;
 import SDD.smash.domain.subscription.domain.port.UnsubscribeSigner;
@@ -24,6 +25,8 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -77,69 +80,95 @@ public class SubscriptionService {
     }
 
     /**
-     * 구독을 신청한다. 미확정으로 저장하고 확인 메일을 보낸다.
+     * 구독을 신청한다. 지역마다 미확정으로 저장하고, 확인이 필요한 지역을 모아 확인 메일 <b>한 통</b>을 보낸다.
      *
-     * <p>이미 확정된 주소, 재발송 간격 안의 재신청 등은 메일을 보내지 않고 조용히 끝난다.
-     * 메일을 보낼 수 없거나 발송에 실패하면 {@code DomainException} 을 던진다.
+     * <p>지역마다 따로 판단한다({@link ConfirmationMailPolicy}). 이미 확정된 지역, 재발송 간격 안의 재신청 등은
+     * 메일에서 조용히 빠지고, 보낼 지역이 하나도 없으면 메일을 보내지 않는다. 어느 경우든 같은 방식으로 끝난다.
+     *
+     * <p>지역이 하나라도 없으면 아무것도 저장하지 않고 {@code ADDRESS_CODE_NOT_FOUND} 를 던진다.
+     * 메일을 보낼 수 없거나 발송에 실패하면 {@code DomainException} 을 던진다. 발송에 실패하면 이번 신청이
+     * 남긴 발송 기록을 모두 되돌린다.
      *
      * @param consent 개인정보 수집·이용 동의. 동의했을 때만 만들어지는 값이라, 이 인자를 요구하는 것으로
      *                동의 없는 신청을 막는다(저장하지는 않는다)
      */
-    public void subscribe(EmailAddress email, SigunguCode sigunguCode, PrivacyConsent consent) {
+    public void subscribe(EmailAddress email, SubscriptionRegions regions, PrivacyConsent consent) {
         Objects.requireNonNull(consent, "구독 신청에는 개인정보 수집·이용 동의가 필요하다");
-        addressQueryService.checkSigunguExistsOrThrow(sigunguCode);
+        // 저장하기 전에 모두 확인한다 - 없는 지역이 섞여 있으면 어느 지역도 저장하지 않는다.
+        regions.codes().forEach(addressQueryService::checkSigunguExistsOrThrow);
         // 보낼 수 없는 상태면 이메일을 저장하지 않고 바로 알린다.
         subscriptionMailSender.ensureAvailable();
 
         Instant now = clock.instant();
-        SubscriptionToken confirmToken = SubscriptionToken.issue(secureRandom);
-        TokenHash tokenHash = confirmToken.hash();
-
-        Optional<Subscription> toConfirm =
-                subscriptionCommandService.prepareConfirmation(email, sigunguCode, tokenHash, now, policy);
-        if (toConfirm.isEmpty()) {
-            log.info("[subscription] 신청 접수 - 확인 메일 생략 sigungu={}", sigunguCode.value());
+        List<PreparedRegion> prepared = new ArrayList<>();
+        for (SigunguCode sigunguCode : regions.codes()) {
+            // 지역마다 토큰을 따로 낸다. 확정 링크는 이 토큰들을 이어 붙인 묶음이다.
+            SubscriptionToken confirmToken = SubscriptionToken.issue(secureRandom);
+            subscriptionCommandService.prepareConfirmation(email, sigunguCode, confirmToken.hash(), now, policy)
+                    .ifPresent(subscription -> prepared.add(new PreparedRegion(subscription, confirmToken)));
+        }
+        if (prepared.isEmpty()) {
+            log.info("[subscription] 신청 접수 - 확인 메일 생략 sigungu={}", sigunguValues(regions.codes()));
             return;
         }
 
-        Subscription subscription = toConfirm.get();
-        ConfirmationMail mail = new ConfirmationMail(email, regionName(sigunguCode), confirmToken,
-                unsubscribeTokenOf(subscription), subscription.confirmExpiresAt());
+        ConfirmationMail mail = new ConfirmationMail(email, prepared.stream().map(this::mailRegion).toList());
         try {
             subscriptionMailSender.sendConfirmation(mail);
         } catch (DomainException e) {
             // 메일이 나가지 않았는데 재발송 간격에 묶이면 다시 신청해도 메일이 오지 않는다.
-            subscriptionCommandService.revertConfirmationMail(subscription.id(), tokenHash);
+            prepared.forEach(region -> subscriptionCommandService.revertConfirmationMail(
+                    region.subscription().id(), region.confirmToken().hash()));
             throw e;
         }
-        log.info("[subscription] 확인 메일 발송 id={}, sigungu={}", subscription.id().value(), sigunguCode.value());
+        log.info("[subscription] 확인 메일 발송 ids={}, sigungu={}, skipped={}",
+                prepared.stream().map(region -> region.subscription().id().value()).toList(),
+                sigunguValues(prepared.stream().map(region -> region.subscription().sigunguCode()).toList()),
+                regions.size() - prepared.size());
     }
 
-    /** 확정 링크를 열었을 때 보여줄 상태. 아무것도 바꾸지 않는다. */
+    /**
+     * 확정 링크를 열었을 때 보여줄 상태. 아무것도 바꾸지 않는다.
+     *
+     * <p>링크의 토큰 중 유효한(있고 만료되지 않은) 것만 본다. 하나라도 미확정이면 READY,
+     * 모두 이미 확정됐으면 DONE, 유효한 것이 없으면 INVALID 다.
+     */
     public SubscriptionLinkView viewConfirmation(String rawToken) {
         Instant now = clock.instant();
-        return SubscriptionToken.parse(rawToken)
-                .flatMap(token -> subscriptionCommandService.findByConfirmToken(token.hash()))
+        List<Subscription> valid = confirmTokensOf(rawToken).stream()
+                .map(token -> subscriptionCommandService.findByConfirmToken(token.hash()))
+                .flatMap(Optional::stream)
                 .filter(subscription -> !subscription.isExpired(now))
-                .map(subscription -> view(subscription.isConfirmed() ? LinkState.DONE : LinkState.READY, subscription))
-                .orElseGet(SubscriptionLinkView::invalid);
+                .toList();
+        if (valid.isEmpty()) {
+            return SubscriptionLinkView.invalid();
+        }
+        LinkState state = valid.stream().allMatch(Subscription::isConfirmed) ? LinkState.DONE : LinkState.READY;
+        return view(state, valid);
     }
 
-    /** 구독을 확정한다. 같은 링크로 여러 번 불러도 결과가 같다. */
+    /**
+     * 링크에 실린 지역 구독을 모두 확정한다. 지역마다 짧은 트랜잭션으로 따로 확정하며,
+     * 없거나 만료된 토큰은 건너뛴다. 같은 링크로 여러 번 불러도 결과가 같다.
+     */
     public SubscriptionLinkView confirm(String rawToken) {
         Instant now = clock.instant();
-        Optional<Subscription> confirmed = SubscriptionToken.parse(rawToken)
-                .flatMap(token -> subscriptionCommandService.confirm(token.hash(), now));
-        confirmed.ifPresent(subscription -> log.info("[subscription] 구독 확정 id={}, sigungu={}",
+        List<Subscription> confirmed = confirmTokensOf(rawToken).stream()
+                .map(token -> subscriptionCommandService.confirm(token.hash(), now))
+                .flatMap(Optional::stream)
+                .toList();
+        if (confirmed.isEmpty()) {
+            return SubscriptionLinkView.invalid();
+        }
+        confirmed.forEach(subscription -> log.info("[subscription] 구독 확정 id={}, sigungu={}",
                 subscription.id().value(), subscription.sigunguCode().value()));
-        return confirmed.map(subscription -> view(LinkState.DONE, subscription))
-                .orElseGet(SubscriptionLinkView::invalid);
+        return view(LinkState.DONE, confirmed);
     }
 
     /** 수신 거부 링크를 열었을 때 보여줄 상태. 아무것도 바꾸지 않는다. */
     public SubscriptionLinkView viewUnsubscribe(String rawToken) {
         return findByUnsubscribeToken(rawToken)
-                .map(subscription -> view(LinkState.READY, subscription))
+                .map(subscription -> view(LinkState.READY, List.of(subscription)))
                 .orElseGet(SubscriptionLinkView::invalid);
     }
 
@@ -152,7 +181,7 @@ public class SubscriptionService {
         Subscription subscription = target.get();
         log.info("[subscription] 수신 거부 id={}, sigungu={}",
                 subscription.id().value(), subscription.sigunguCode().value());
-        return view(LinkState.DONE, subscription);
+        return view(LinkState.DONE, List.of(subscription));
     }
 
     /** 확정하지 않은 채 유효 기간이 지난 신청을 지운다. */
@@ -171,12 +200,30 @@ public class SubscriptionService {
                 .filter(subscription -> token.get().matches(unsubscribeSigner.sign(subscription)));
     }
 
+    /** 확정 링크의 토큰들. 형식이 틀린 링크는 토큰이 없는 것으로 본다. */
+    private static List<SubscriptionToken> confirmTokensOf(String rawToken) {
+        return SubscriptionTokenBundle.parse(rawToken)
+                .map(SubscriptionTokenBundle::tokens)
+                .orElse(List.of());
+    }
+
+    private ConfirmationMail.Region mailRegion(PreparedRegion region) {
+        Subscription subscription = region.subscription();
+        return new ConfirmationMail.Region(regionName(subscription.sigunguCode()), region.confirmToken(),
+                unsubscribeTokenOf(subscription), subscription.confirmExpiresAt());
+    }
+
     private UnsubscribeToken unsubscribeTokenOf(Subscription subscription) {
         return new UnsubscribeToken(subscription.id(), unsubscribeSigner.sign(subscription));
     }
 
-    private SubscriptionLinkView view(LinkState state, Subscription subscription) {
-        return new SubscriptionLinkView(state, regionName(subscription.sigunguCode()));
+    private SubscriptionLinkView view(LinkState state, List<Subscription> subscriptions) {
+        return new SubscriptionLinkView(state,
+                subscriptions.stream().map(subscription -> regionName(subscription.sigunguCode())).toList());
+    }
+
+    private static List<String> sigunguValues(List<SigunguCode> codes) {
+        return codes.stream().map(SigunguCode::value).toList();
     }
 
     /** "경상북도 안동시" 형태. 이름을 찾지 못하면 코드를 그대로 쓴다. */
@@ -184,5 +231,9 @@ public class SubscriptionService {
         return addressQueryService.getRegionCode(sigunguCode)
                 .map(region -> region.sidoName() + " " + region.sigunguName())
                 .orElse(sigunguCode.value());
+    }
+
+    /** 이번 신청에서 확인 메일을 보내기로 기록한 지역과, 그 지역에 낸 확인 토큰(원문). */
+    private record PreparedRegion(Subscription subscription, SubscriptionToken confirmToken) {
     }
 }

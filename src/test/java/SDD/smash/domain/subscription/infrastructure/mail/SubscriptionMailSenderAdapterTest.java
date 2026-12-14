@@ -44,10 +44,10 @@ class SubscriptionMailSenderAdapterTest {
     }
 
     private static ConfirmationMail mail() {
-        return new ConfirmationMail(EmailAddress.of("user@example.com"), "경상북도 안동시",
-                new SubscriptionToken("c".repeat(43)),
-                new UnsubscribeToken(SubscriptionId.of(12L), "u".repeat(43)),
-                Instant.parse("2026-12-05T03:00:00Z"));
+        return new ConfirmationMail(EmailAddress.of("user@example.com"), List.of(
+                new ConfirmationMail.Region("경상북도 안동시", new SubscriptionToken("c".repeat(43)),
+                        new UnsubscribeToken(SubscriptionId.of(12L), "u".repeat(43)),
+                        Instant.parse("2026-12-05T03:00:00Z"))));
     }
 
     @Test

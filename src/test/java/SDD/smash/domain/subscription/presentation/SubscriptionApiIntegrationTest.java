@@ -86,7 +86,7 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         assertThat(statuses()).containsExactly("PENDING");
 
         // 확정 링크를 연다(메일 스캐너의 미리 열기와 같다) - 확정되지 않는다
-        String confirmToken = mail.confirmToken().value();
+        String confirmToken = mail.confirmTokens().value();
         mockMvc.perform(get("/api/subscriptions/confirm").param("token", confirmToken))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("구독 확정하기")))
@@ -100,7 +100,7 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         assertThat(statuses()).containsExactly("CONFIRMED");
 
         // 수신 거부 링크를 연다 - 해지되지 않는다
-        String unsubscribeToken = mail.unsubscribeToken().value();
+        String unsubscribeToken = mail.regions().get(0).unsubscribeToken().value();
         mockMvc.perform(get("/api/subscriptions/unsubscribe").param("token", unsubscribeToken))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("수신 거부하기")));
@@ -120,11 +120,75 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("두 지역을 한 번에 신청하면 미확정 행 2개와 확인 메일 1통이 생기고, 묶음 링크의 POST 로 둘 다 확정된다")
+    void multiRegionRequestCreatesRowsSendsOneMailAndConfirmsAll() throws Exception {
+        given(addressQueryService.getRegionCode(SigunguCode.of("46150"))).willReturn(Optional.of(
+                new RegionCodeView(SidoCode.of("46"), "전라남도", SigunguCode.of("46150"), "순천시")));
+
+        subscribeRegions("user@example.com", "[\"47170\",\"46150\"]")
+                .andExpect(status().isAccepted())
+                .andExpect(content().string("{\"accepted\":true}"));
+
+        assertThat(statusBySigungu()).containsExactly("46150=PENDING", "47170=PENDING");
+        ConfirmationMail mail = sentMails(1).get(0);
+        assertThat(mail.regions()).hasSize(2);
+        String bundle = mail.confirmTokens().value();
+        assertThat(bundle).contains(".");
+        // 행마다 자기 토큰의 해시를 갖는다(UNIQUE 제약 그대로)
+        assertThat(jdbc().queryForList("SELECT confirm_token_hash FROM region_subscription", String.class))
+                .containsExactlyInAnyOrder(mail.regions().get(0).confirmToken().hash().value(),
+                        mail.regions().get(1).confirmToken().hash().value());
+
+        // GET 은 보여 주기만 한다
+        mockMvc.perform(get("/api/subscriptions/confirm").param("token", bundle))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("경상북도 안동시, 전라남도 순천시")))
+                .andExpect(content().string(containsString("구독 확정하기")));
+        assertThat(statusBySigungu()).containsExactly("46150=PENDING", "47170=PENDING");
+
+        // 버튼(POST) 하나로 둘 다 확정된다
+        mockMvc.perform(post("/api/subscriptions/confirm").param("token", bundle))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("구독이 확정되었습니다")))
+                .andExpect(content().string(containsString("경상북도 안동시, 전라남도 순천시")));
+        assertThat(statusBySigungu()).containsExactly("46150=CONFIRMED", "47170=CONFIRMED");
+
+        // 다시 신청해도 메일은 더 나가지 않는다
+        subscribeRegions("user@example.com", "[\"47170\",\"46150\"]").andExpect(status().isAccepted());
+        sentMails(1);
+    }
+
+    @Test
+    @DisplayName("없는 지역이 하나라도 섞이면 404 ADDRESS_CODE_NOT_FOUND 이고 저장도 발송도 하지 않는다")
+    void unknownRegionAmongSeveralStoresNothing() throws Exception {
+        willThrow(new DomainException(ErrorCode.ADDRESS_CODE_NOT_FOUND, "유효하지 않은 시군구 코드"))
+                .given(addressQueryService).checkSigunguExistsOrThrow(SigunguCode.of("99999"));
+
+        subscribeRegions("user@example.com", "[\"47170\",\"99999\"]")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ADDRESS_CODE_NOT_FOUND"));
+
+        assertThat(statuses()).isEmpty();
+        sentMails(0);
+    }
+
+    @Test
+    @DisplayName("지역이 5곳을 넘으면 400 SUBSCRIPTION_REGION_LIMIT_EXCEEDED 이고 저장도 발송도 하지 않는다")
+    void rejectsMoreThanFiveRegions() throws Exception {
+        subscribeRegions("user@example.com", "[\"11110\",\"26110\",\"27110\",\"28110\",\"29110\",\"30110\"]")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_REGION_LIMIT_EXCEEDED"));
+
+        assertThat(statuses()).isEmpty();
+        sentMails(0);
+    }
+
+    @Test
     @DisplayName("처음 보는 주소·미확정 주소·확정된 주소의 신청 응답이 상태와 본문까지 같다")
     void respondsIdenticallyForNewPendingAndConfirmedAddress() throws Exception {
         subscribe("pending@example.com").andExpect(status().isAccepted());
         subscribe("confirmed@example.com").andExpect(status().isAccepted());
-        String confirmToken = sentMails(2).get(1).confirmToken().value();
+        String confirmToken = sentMails(2).get(1).confirmTokens().value();
         mockMvc.perform(post("/api/subscriptions/confirm").param("token", confirmToken)).andExpect(status().isOk());
 
         MvcResult fresh = subscribe("new@example.com").andReturn();
@@ -147,7 +211,7 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         subscribe(" USER@Example.com ").andExpect(status().isAccepted());
 
         ConfirmationMail mail = sentMails(1).get(0);
-        mockMvc.perform(post("/api/subscriptions/confirm").param("token", mail.confirmToken().value()));
+        mockMvc.perform(post("/api/subscriptions/confirm").param("token", mail.confirmTokens().value()));
         subscribe("user@example.com").andExpect(status().isAccepted());
 
         sentMails(1);
@@ -181,8 +245,8 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
         assertThat(jdbc().queryForObject("SELECT email FROM region_subscription", String.class))
                 .isEqualTo("mixed.case@example.com");
         assertThat(jdbc().queryForObject("SELECT confirm_token_hash FROM region_subscription", String.class))
-                .isEqualTo(mail.confirmToken().hash().value())
-                .isNotEqualTo(mail.confirmToken().value());
+                .isEqualTo(mail.regions().get(0).confirmToken().hash().value())
+                .isNotEqualTo(mail.regions().get(0).confirmToken().value());
     }
 
     @Test
@@ -221,8 +285,8 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
                 .andExpect(status().isAccepted())
                 .andExpect(header().doesNotExist("Set-Cookie"));
         ConfirmationMail mail = sentMails(1).get(0);
-        String confirmToken = mail.confirmToken().value();
-        String unsubscribeToken = mail.unsubscribeToken().value();
+        String confirmToken = mail.confirmTokens().value();
+        String unsubscribeToken = mail.regions().get(0).unsubscribeToken().value();
 
         mockMvc.perform(get("/api/subscriptions/privacy"))
                 .andExpect(status().isOk())
@@ -262,6 +326,20 @@ class SubscriptionApiIntegrationTest extends IntegrationTestSupport {
                 .header("Origin", FRONT_ORIGIN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"" + email + "\",\"sigunguCode\":\"47170\",\"privacyConsent\":true}"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions subscribeRegions(String email, String codesJson)
+            throws Exception {
+        return mockMvc.perform(post("/api/subscriptions")
+                .header("Origin", FRONT_ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email + "\",\"sigunguCodes\":" + codesJson + ",\"privacyConsent\":true}"));
+    }
+
+    /** {@code 시군구=상태} 목록(시군구 순) */
+    private List<String> statusBySigungu() {
+        return jdbc().queryForList(
+                "SELECT CONCAT(sigungu_code, '=', status) FROM region_subscription ORDER BY sigungu_code", String.class);
     }
 
     /** 지금까지 발송 포트로 넘어온 메일이 정확히 {@code expected} 통인지 확인하고 돌려준다. */

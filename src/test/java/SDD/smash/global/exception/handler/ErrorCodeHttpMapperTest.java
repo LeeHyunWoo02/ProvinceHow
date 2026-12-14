@@ -20,4 +20,10 @@ class ErrorCodeHttpMapperTest {
     void mapsMissingPrivacyConsentToBadRequest() {
         assertThat(ErrorCodeHttpMapper.of(ErrorCode.PRIVACY_CONSENT_REQUIRED)).isEqualTo(HttpStatus.BAD_REQUEST);
     }
+
+    @Test
+    @DisplayName("구독 신청 지역 수가 한도를 넘으면 400 으로 매핑된다")
+    void mapsSubscriptionRegionLimitToBadRequest() {
+        assertThat(ErrorCodeHttpMapper.of(ErrorCode.SUBSCRIPTION_REGION_LIMIT_EXCEEDED)).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
 }

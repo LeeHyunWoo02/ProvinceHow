@@ -35,11 +35,25 @@ class SubscriptionMailComposer {
         return !baseUrl.isEmpty();
     }
 
+    /**
+     * 구독 확인 메일. 확정 링크는 하나(지역별 토큰을 이은 묶음)이고, 수신 거부 링크는 지역마다 단다.
+     *
+     * <p>{@code List-Unsubscribe} 헤더는 알림 메일과 같은 이유로 <b>지역이 하나일 때만</b> 붙인다.
+     */
     OutgoingMail confirmation(ConfirmationMail mail) {
-        String confirmUrl = baseUrl + CONFIRM_PATH + "?token=" + mail.confirmToken().value();
-        String unsubscribeUrl = unsubscribeUrl(mail.unsubscribeToken().value());
+        List<ConfirmationMail.Region> regions = mail.regions();
+        String confirmUrl = baseUrl + CONFIRM_PATH + "?token=" + mail.confirmTokens().value();
+        String expires = EXPIRES_FORMAT.format(mail.expiresAt());
+        return regions.size() == 1
+                ? singleRegionConfirmation(mail, regions.get(0), confirmUrl, expires)
+                : multiRegionConfirmation(mail, regions, confirmUrl, expires);
+    }
 
-        String subject = "[지방어때] " + mail.regionName() + " 새 청년정책 알림 구독을 확인해 주세요";
+    private OutgoingMail singleRegionConfirmation(ConfirmationMail mail, ConfirmationMail.Region region,
+                                                  String confirmUrl, String expires) {
+        String unsubscribeUrl = unsubscribeUrl(region.unsubscribeToken().value());
+
+        String subject = "[지방어때] " + region.regionName() + " 새 청년정책 알림 구독을 확인해 주세요";
         String text = """
                 안녕하세요, 지방어때입니다.
 
@@ -58,10 +72,45 @@ class SubscriptionMailComposer {
                 %s
 
                 개인정보 처리방침: %s
-                """.formatted(mail.regionName(), confirmUrl, EXPIRES_FORMAT.format(mail.expiresAt()), unsubscribeUrl,
-                privacyUrl());
+                """.formatted(region.regionName(), confirmUrl, expires, unsubscribeUrl, privacyUrl());
 
         return new OutgoingMail(TYPE_CONFIRMATION, mail.to(), subject, text, unsubscribeUrl);
+    }
+
+    private OutgoingMail multiRegionConfirmation(ConfirmationMail mail, List<ConfirmationMail.Region> regions,
+                                                 String confirmUrl, String expires) {
+        String subject = "[지방어때] " + regions.get(0).regionName() + " 외 " + (regions.size() - 1)
+                + "곳 새 청년정책 알림 구독을 확인해 주세요";
+
+        StringBuilder regionList = new StringBuilder();
+        StringBuilder unsubscribeList = new StringBuilder();
+        for (ConfirmationMail.Region region : regions) {
+            regionList.append("- ").append(region.regionName()).append('\n');
+            unsubscribeList.append("- ").append(region.regionName()).append(": ")
+                    .append(unsubscribeUrl(region.unsubscribeToken().value())).append('\n');
+        }
+
+        String text = """
+                안녕하세요, 지방어때입니다.
+
+                아래 %d개 지역에 새 청년정책이 등록되면 이메일로 알려 드리는 알림 구독 신청을 받았습니다.
+                %s
+                아래 링크를 열고 [구독 확정하기] 버튼을 한 번 누르면 위 지역의 구독이 모두 완료됩니다.
+
+                %s
+
+                이 링크는 %s(한국 시간)까지 유효합니다.
+
+                본인이 신청하지 않았다면 이 메일을 무시하셔도 됩니다.
+                확정하지 않으면 알림 메일은 발송되지 않으며, 신청 정보는 유효 기간이 지나면 삭제됩니다.
+
+                ――――――――――
+                수신 거부: 지역별로 신청을 취소할 수 있습니다. 링크를 열고 [수신 거부하기] 버튼을 누르면 그 지역이 바로 해지되고, 그 지역 구독 정보도 삭제됩니다.
+                %s
+                개인정보 처리방침: %s
+                """.formatted(regions.size(), regionList, confirmUrl, expires, unsubscribeList, privacyUrl());
+
+        return new OutgoingMail(TYPE_CONFIRMATION, mail.to(), subject, text, null);
     }
 
     /**
